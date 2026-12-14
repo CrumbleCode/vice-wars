@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.3.0 (in development)
+## 0.3.0 (2026-12-14)
+
+- Kills count when the game leaves a ped at a few health points without flagging it dead (they used to come back as
+  "stuck" defenders).
+- Messages in their own boxes that fit the text; a boss's name on its own line. The war panel grows with its text.
+- Map colours: every gang has a clearly different circle (Low Tide Boys red, Gator Road MC black, Sangre Azul dark
+  blue).
 
 - Name and look: Vice Wars, with its logo in the menu and the Neon Sunset colours.
 - Economy: the gang's bank, street cred and ranks (9, many early). Turfs earn money that you collect by entering them;

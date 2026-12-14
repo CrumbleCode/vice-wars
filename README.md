@@ -24,8 +24,10 @@ You start with two rookies and a few dollars. Turfs are small, block-sized circl
 gang. Take them one war at a time, collect what they earn, pay your crew, and grow from a corner crew into the
 power of the area. There is no fixed route: pick your fights, your order and your style.
 
-Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early development (0.3.0-dev):** see
+Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early development (0.3.0):** see
 [Known limits](#known-limits), the [ROADMAP](ROADMAP.md) and the [design notes](design/DESIGN.md).
+
+<p align="center"><img src="docs/screenshots/war.jpg" alt="A turf war against the Bellacqua Family in Key Lento: the panel shows the enemies left and the nearest one" width="100%"></p>
 
 ## Features
 
