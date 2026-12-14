@@ -413,8 +413,8 @@ int addDotBlip(const Vector3& pos, const std::string& style, float scale) {
     return track(b);
 }
 
-int addPedBlip(const Ped& p) {
-    int b = vh::invoke<int>(id::BLIP_ADD_FOR_COORDS, joaat("blip_style_heat_vehicle"), coords(p));  // dark red
+int addPedBlip(const Ped& p, const char* style = "blip_style_heat_vehicle") {  // default: dark red, hostile
+    int b = vh::invoke<int>(id::BLIP_ADD_FOR_COORDS, joaat(style), coords(p));
     if (!blipOk(b)) return 0;
     const int got = vh::invoke<int>(id::BLIP_SET_ATTACHED, b, p, int(0x48C76438u), 0, TRUE);
     if (got != 0 && got != -1) b = got;
@@ -1241,13 +1241,16 @@ void policeTick() {
 // start something (shoot at or near them, hit one, run one over); then the war for that turf starts and they fight in
 // it as its first defenders.
 std::vector<Ped> g_sentries;
+std::vector<int> g_sentryBlips;  // one per sentry, in the gang's map colour
 int g_sentryTurf = -1;
 bool g_sentrySpawning = false;
 uint64_t g_sentryNext = 0;
 
 void dropSentries() {
     for (Ped& s : g_sentries) deleteEntity(s);
+    for (int& b : g_sentryBlips) removeBlip(b);
     g_sentries.clear();
+    g_sentryBlips.clear();
     g_sentryTurf = -1;
 }
 
@@ -1286,7 +1289,9 @@ void startWar(int turfIndex) {
             }
             g_war.defenders.push_back(d);
         }
+        for (int& b : g_sentryBlips) removeBlip(b);  // they turn red
         g_sentries.clear();
+        g_sentryBlips.clear();
         g_sentryTurf = -1;
     } else {
         dropSentries();
@@ -1437,6 +1442,7 @@ void spawnSentries(int turfIndex) {
             vh::invoke<void>(id::SET_PED_KEEP_TASK, s, TRUE);
             TASK::TASK_WANDER_IN_AREA(s, t.center, t.radius * 0.6f, 2.f, 8.f, FALSE);
             g_sentries.push_back(s);
+            g_sentryBlips.push_back(addPedBlip(s, g->style.c_str()));
             ++n;
         }
         logf("%zu sentries of %s in %s", g_sentries.size(), g ? g->name.c_str() : "?", t.name.c_str());
@@ -2114,6 +2120,28 @@ void drawHud(int here) {
     drawPanel("TURF", a, b, mine ? 0x22E5D4FF : 0xFF8C42FF);
 }
 
+// Sentries' gang name over their heads (within 60 m, on screen), so you can tell them from passers-by.
+void drawSentryTags() {
+    if (g_sentryTurf < 0 || g_sentries.empty()) return;
+    const Gang* g = gangById(g_turfs[size_t(g_sentryTurf)].owner);
+    if (!g) return;
+    const Vector3 at = coords(me());
+    for (const Ped& s : g_sentries) {
+        if (!exists(s) || isKilled(s)) continue;
+        Vector3 head = coords(s);
+        if (dist2d(head, at) > 60.f) continue;
+        head.z += 1.15f;
+        alignas(16) float sx[4] = {}, sy[4] = {};
+        if (!GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(head, reinterpret_cast<Any>(sx), reinterpret_cast<Any>(sy)))
+            continue;
+        if (sx[0] < 0.f || sx[0] > 1.f || sy[0] < 0.f || sy[0] > 1.f) continue;
+        const float w = textWidth(g->name, 0.015f) + 0.012f;
+        drawRect(sx[0] - w / 2.f, sy[0] - 0.026f, w, 0.024f, 0x0D0A1AB0);
+        drawRect(sx[0] - w / 2.f, sy[0] - 0.004f, w, 0.003f, 0xFF8C42FF);
+        drawText(g->name.c_str(), sx[0], sy[0] - 0.023f, 0.015f, 0xF5EFFFFF, 1);
+    }
+}
+
 // Messages on the right, newest at the bottom; each box as tall as its wrapped text.
 void drawToasts() {
     std::vector<std::string> shown;
@@ -2179,6 +2207,7 @@ void mainFiber() {
             if (now() >= nextSave) nextSave = now() + 5000, saveBank();
         }
         if (!g_menuOpen) drawHud(here);  // the menu shows the same, and would overlap
+        drawSentryTags();
         drawToasts();
         runMenu(here);
         WAIT(0);
