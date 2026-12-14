@@ -783,8 +783,7 @@ void showTurf(Turf& t) {
     removeBlip(t.areaBlip);
     removeBlip(t.dotBlip);
     const std::string style = ownerStyle(t.owner);
-    t.areaBlip = addAreaBlip(t.center, t.radius, style);
-    t.dotBlip = addDotBlip(t.center, style, 0.9f);
+    t.areaBlip = addAreaBlip(t.center, t.radius, style);  // no dot in the middle: the minimap keeps those at its edge
 }
 
 void showAllTurfs() {
@@ -1828,6 +1827,75 @@ void resetTurfs() {
     notifyf("All turfs are back with their first owners");
 }
 
+float windowAspect();
+float textWidth(const std::string& s, float size);
+bool g_turfMap = false;  // the menu's turf map is open
+
+// Our own colour for an owner: your crew aqua, each gang one of the brand's colours (by its place in gangs.txt).
+uint32_t ownerColour(const std::string& owner) {
+    static const uint32_t kGangColours[] = {0xFF2E88FF, 0xFFC94AFF, 0xFF8C42FF, 0xB48CFFFF, 0xFF4747FF, 0x7CFF6BFF};
+    if (owner == kPlayerId) return 0x22E5D4FF;
+    for (size_t i = 0; i < g_gangs.size(); ++i)
+        if (g_gangs[i].id == owner) return kGangColours[i % 6];
+    return 0x9B8DB8FF;
+}
+
+// The turf map: the turfs within 1.5 km of you (or else around the nearest one), drawn to scale as circles of
+// strips (the overlay has rectangles only), each with its name; you as a white square; a legend underneath.
+void drawTurfMap(float px, float py, float pw, float ph) {
+    drawRect(px, py, pw, ph, 0x0D0A1AEB);
+    drawRect(px, py, pw, 0.004f, 0xFF2E88FF);
+    drawText("TURF MAP", px + 0.012f, py + 0.012f, 0.017f, 0x22E5D4FF, 0);
+    const Vector3 at = coords(me());
+    int nearest = -1;
+    float best = 1e9f;
+    for (size_t i = 0; i < g_turfs.size(); ++i) {
+        const float d = dist2d(at, g_turfs[i].center);
+        if (d < best) best = d, nearest = int(i);
+    }
+    if (nearest < 0) return;
+    const Vector3 focus = best < 1500.f ? at : g_turfs[size_t(nearest)].center;
+    std::vector<size_t> shown;
+    float minX = focus.x, maxX = focus.x, minY = focus.y, maxY = focus.y;
+    for (size_t i = 0; i < g_turfs.size(); ++i) {
+        const Turf& t = g_turfs[i];
+        if (dist2d(t.center, focus) > 1500.f) continue;
+        shown.push_back(i);
+        minX = std::min(minX, t.center.x - t.radius), maxX = std::max(maxX, t.center.x + t.radius);
+        minY = std::min(minY, t.center.y - t.radius), maxY = std::max(maxY, t.center.y + t.radius);
+    }
+    const float aspect = windowAspect(), top = py + 0.045f, legendH = 0.035f;
+    const float areaW = pw - 0.03f, areaH = ph - 0.06f - legendH;
+    const float spanX = std::max(maxX - minX, 100.f), spanY = std::max(maxY - minY, 100.f);
+    const float kx = std::min(areaW / spanX, areaH / (spanY * aspect)), ky = kx * aspect;  // metres to screen units
+    const float ox = px + 0.015f + (areaW - spanX * kx) / 2.f, oy = top + (areaH - spanY * ky) / 2.f;
+    auto sx = [&](float x) { return ox + (x - minX) * kx; };
+    auto sy = [&](float y) { return oy + (maxY - y) * ky; };
+    for (size_t i : shown) {
+        const Turf& t = g_turfs[i];
+        const uint32_t c = ownerColour(t.owner);
+        const float cx = sx(t.center.x), cy = sy(t.center.y), rx = t.radius * kx, ry = t.radius * ky;
+        constexpr int kStrips = 14;
+        for (int k = 0; k < kStrips; ++k) {
+            const float v = -1.f + (float(k) + 0.5f) * 2.f / kStrips, half = rx * std::sqrt(1.f - v * v);
+            drawRect(cx - half, cy + v * ry - ry / kStrips, half * 2.f, ry * 2.f / kStrips + 0.0006f, (c & 0xFFFFFF00u) | 0x70);
+        }
+        const bool war = g_war.on && g_war.turf == int(i);
+        drawText(t.name.c_str(), cx, cy - 0.012f, 0.0135f, war ? 0xFF4747FF : 0xF5EFFFFF, 1);
+    }
+    drawRect(sx(at.x) - 0.004f, sy(at.y) - 0.004f * aspect, 0.008f, 0.008f * aspect, 0xFFFFFFFF);
+    // legend
+    float lx = px + 0.012f;
+    const float ly = py + ph - legendH + 0.008f;
+    auto chip = [&](const std::string& owner, const std::string& name) {
+        drawRect(lx, ly + 0.003f, 0.010f, 0.010f * aspect, ownerColour(owner));
+        drawText(name.c_str(), lx + 0.014f, ly, 0.0135f, 0xF5EFFFD0, 0);
+        lx += 0.024f + textWidth(name, 0.0135f);
+    };
+    chip(kPlayerId, g_cfg.playerGang);
+    for (const Gang& g : g_gangs) chip(g.id, g.name);
+}
+
 std::vector<Item> menuItems(int here) {
     std::vector<Item> items;
     items.push_back(header("TURF"));
@@ -1849,6 +1917,10 @@ std::vector<Item> menuItems(int here) {
     } else {
         items.push_back(info("Not in a turf", "find one on the map"));
     }
+
+    items.push_back(action(g_turfMap ? "Close the turf map" : "Turf map",
+                           "Every turf near you in its owner's colour, with its name. You are the white square.",
+                           [] { g_turfMap = !g_turfMap; }));
 
     items.push_back(header("CREW"));
     char crewCount[48];
@@ -2056,7 +2128,8 @@ void runMenu(int here) {
     drawText("Up/Down select   Enter choose   Backspace close", x + 0.012f, y + h + 0.014f, 0.014f, kGrey, 0);
 
     // What the selected row does: a box to the right of the menu, level with the row, kept on screen.
-    if (!desc.empty() && selY >= 0.f) {
+    if (g_turfMap) drawTurfMap(x + w + 0.006f, y, 0.97f - (x + w + 0.006f), 0.88f);
+    else if (!desc.empty() && selY >= 0.f) {
         const std::vector<std::string> lines = wrap(desc, 40);
         const float lh = 0.021f, bh = 0.016f + lh * float(lines.size()), bw = 0.21f, bx = x + w + 0.006f;
         const float by = std::min(selY, 0.97f - bh);
