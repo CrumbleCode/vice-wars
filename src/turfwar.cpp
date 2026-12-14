@@ -2173,7 +2173,10 @@ void endAttack(bool held) {
     } else {
         const float stolen = std::floor(t.stash / 2.f);
         t.stash -= stolen;
-        notifyf("%s's drive-by on %s: they got away with %s of the stash.", who.c_str(), t.name.c_str(), money(stolen).c_str());
+        if (stolen >= 1.f)
+            notifyf("%s's drive-by on %s: they got away with %s of the stash.", who.c_str(), t.name.c_str(), money(stolen).c_str());
+        else
+            notifyf("%s shot up %s and left: the stash was empty.", who.c_str(), t.name.c_str());
     }
     saveRoster();
     logf("=== %s on %s by %s: %s (%d of %d down) ===", g_attack.raid ? "raid" : "drive-by", t.name.c_str(), who.c_str(),
