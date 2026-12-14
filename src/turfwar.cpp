@@ -409,6 +409,7 @@ int addPedBlip(const Ped& p, const char* style = "blip_style_heat_vehicle") {  /
 struct Config {
     int menuKey = VK_F11;
     bool warNoPolice = true;
+    bool testAttacks = false;  // [debug] test_attacks=1: the menu can start an attack on demand
     int policeAfter = 2;
     int maxAlive = 4;
     float leaveSeconds = 20.f;
@@ -464,6 +465,7 @@ void loadConfig() {
     g_cfg.playerGang = iniString(ini, L"player", L"name", "Your Crew");
     g_cfg.playerStyle = iniString(ini, L"player", L"style", "blip_style_companion");
     g_cfg.warNoPolice = GetPrivateProfileIntW(L"war", L"no_police", 1, ini.c_str()) != 0;
+    g_cfg.testAttacks = GetPrivateProfileIntW(L"debug", L"test_attacks", 0, ini.c_str()) != 0;
     g_cfg.policeAfter = std::clamp(int(GetPrivateProfileIntW(L"war", L"police_after", 2, ini.c_str())), 0, 5);
     g_cfg.maxAlive = std::clamp(int(GetPrivateProfileIntW(L"war", L"max_alive", 4, ini.c_str())), 1, 12);
     g_cfg.leaveSeconds = float(std::clamp(int(GetPrivateProfileIntW(L"war", L"leave_seconds", 20, ini.c_str())), 5, 300));
@@ -809,6 +811,7 @@ struct CrewMember {
     bool following = false;   // a follow task is running
     int pace = 0;
     bool riding = false;      // seated in the player's vehicle
+    uint64_t combatAt = 0;    // when the fight order may be given again
 };
 std::vector<CrewMember> g_crew;
 int g_crewPending = 0;  // recruits queued on the worker, not made yet
@@ -1706,8 +1709,14 @@ void applyRecruit(const Ped& p, const Recruit& r) {
     ENTITY::SET_ENTITY_MAX_HEALTH(p, hp);
     ENTITY::SET_ENTITY_HEALTH(p, hp, Entity{}, FALSE, FALSE);
     PED::SET_PED_ACCURACY(p, memberAccuracy(r));
-    const uint32_t w = kWeapons[r.weapon].hash;
-    if (giveWeapon(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
+    uint32_t w = kWeapons[r.weapon].hash;
+    bool armed = giveWeapon(p, w);
+    if (!armed) {  // a weapon the game refuses: the .38 every rookie gets, so nobody fights bare-handed
+        logf("%s: %s refused, a .38 instead", r.name.c_str(), kWeapons[r.weapon].name);
+        w = kWeapons[1].hash;
+        armed = giveWeapon(p, w);
+    }
+    if (armed) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
     if (r.trait == Hothead) PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::CanCharge, TRUE);
 }
 
@@ -2189,32 +2198,37 @@ void resolveAway() {
     endAttack(held);
 }
 
-void planAttack() {
+void planAttack(bool force = false) {
     std::vector<int> mine;
     for (size_t i = 0; i < g_turfs.size(); ++i) {
         const auto cd = g_turfCooldown.find(int(i));
         if (g_turfs[i].owner == kPlayerId && (cd == g_turfCooldown.end() || now() >= cd->second)) mine.push_back(int(i));
     }
     if (mine.empty() || g_gangs.empty()) return;
-    const Gang& g = g_gangs[size_t(irand(int(g_gangs.size())))];
-    int held = 0;
-    for (const Turf& t : g_turfs) held += t.owner == g.id;
-    if (held == 0) return;  // a gang without turfs has nobody to send
+    std::vector<const Gang*> able;
+    for (const Gang& gg : g_gangs)
+        for (const Turf& t : g_turfs)
+            if (t.owner == gg.id) {
+                able.push_back(&gg);
+                break;
+            }
+    if (able.empty()) return;  // gangs without turfs have nobody to send
+    const Gang& g = *able[size_t(irand(int(able.size())))];
     // per roll (a minute): 3 %, up to +12 % at war with you, +1 % per turf you hold
     const float chance = 0.03f + 0.12f * float(std::max(0, 50 - standing(g.id))) / 50.f + 0.01f * float(playerTurfCount());
-    if (frand(0.f, 1.f) >= chance) return;
+    if (!force && frand(0.f, 1.f) >= chance) return;
     g_attack = Attack{};
     g_attack.turf = mine[size_t(irand(int(mine.size())))];
     g_attack.gang = g.id;
     g_attack.raid = irand(3) != 0;
     g_attack.size = g_attack.raid ? std::clamp(g.defenders / 2, 4, 8) : 3;
-    const int warn = kIntel[g_intel].warnSeconds;
+    const int warn = force ? std::max(30, kIntel[g_intel].warnSeconds) : kIntel[g_intel].warnSeconds;
     const Turf& t = g_turfs[size_t(g_attack.turf)];
     g_attack.startsAt = now() + uint64_t(warn) * 1000;
     g_attack.phase = Attack::Warning;
     if (warn > 0) {
         g_attack.dot = addDotBlip(t.center, "blip_style_heat_vehicle", 1.3f);
-        if (g_intel >= 2)
+        if (g_intel >= 2 || force)
             notifyf("Intel: %s is coming for %s in %d min, %d of them (%s).", g.name.c_str(), t.name.c_str(), warn / 60,
                     g_attack.size, g_attack.raid ? "a raid" : "a drive-by");
         else
@@ -2371,7 +2385,7 @@ bool attackHud(char* a, size_t na, char* b, size_t nb) {
     const Gang* g = gangById(g_attack.gang);
     const uint64_t n = now();
     if (g_attack.phase == Attack::Warning) {
-        if (kIntel[g_intel].warnSeconds == 0) return false;
+        if (!g_attack.dot) return false;  // no intel: you don't know yet
         const int s = int((g_attack.startsAt > n ? g_attack.startsAt - n : 0) / 1000);
         snprintf(a, na, "%s: %s", t.name.c_str(), g_intel >= 2 && g ? (g->name + " coming").c_str() : "trouble coming");
         snprintf(b, nb, "in %d:%02d  |  %.0f m away", s / 60, s % 60, dist2d(coords(me()), t.center));
@@ -2468,10 +2482,15 @@ void updateCrew() {
             const Ped foe = nearestDefender(at);
             if (foe.valid()) {
                 if (c.riding) TASK::TASK_LEAVE_ANY_VEHICLE(c.ped, 0, 0), c.riding = false;
-                if (foe != c.target || !vh::invoke<bool>(id::IS_PED_IN_COMBAT, c.ped, foe)) {
+                // A new target, or not fighting it some seconds after the order: (re)issue it. Not every tick: a
+                // combat task given again and again before it starts keeps the ped standing still.
+                if (foe != c.target || (t >= c.combatAt && !vh::invoke<bool>(id::IS_PED_IN_COMBAT, c.ped, foe))) {
                     c.target = foe;
                     c.following = false;
+                    c.combatAt = t + 4000;
+                    TASK::CLEAR_PED_TASKS(c.ped, FALSE, FALSE);  // drop the follow task first
                     vh::invoke<void>(id::TASK_COMBAT_PED, c.ped, foe, 0u, 0, 0, 0);
+                    logf("crew %d fights a defender %.0f m away", c.rid, dist2d(at, coords(foe)));
                 }
                 continue;
             }
@@ -2986,6 +3005,10 @@ std::vector<Item> menuItems(int here) {
                                [] { buyIntel(g_intel + 1); },
                                open ? money(l.cash) + " + " + std::to_string(l.cred) + " cred" : "at " + g_eco.ranks[size_t(l.rank)].name));
     }
+
+    if (g_cfg.testAttacks && g_attack.phase == Attack::None && playerTurfCount() > 0)
+        items.push_back(action("Test: an attack", "A rival comes for one of your turfs: warning, red dot, then the attack. (TurfWar.ini [debug] test_attacks=1)",
+                               [] { planAttack(true); }));
 
     items.push_back(header("RIVALS"));
     for (const Gang& g : g_gangs) {
