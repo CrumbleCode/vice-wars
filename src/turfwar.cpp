@@ -812,6 +812,7 @@ struct CrewMember {
     int pace = 0;
     bool riding = false;      // seated in the player's vehicle
     uint64_t combatAt = 0;    // when the fight order may be given again
+    Vector3 fightPos{};       // where it was at the last check, to see it stand still
 };
 std::vector<CrewMember> g_crew;
 int g_crewPending = 0;  // recruits queued on the worker, not made yet
@@ -2488,13 +2489,18 @@ void updateCrew() {
                 if (c.riding) TASK::TASK_LEAVE_ANY_VEHICLE(c.ped, 0, 0), c.riding = false;
                 // A new target, or not fighting it some seconds after the order: (re)issue it. Not every tick: a
                 // combat task given again and again before it starts keeps the ped standing still.
-                if (foe != c.target || (t >= c.combatAt && !vh::invoke<bool>(id::IS_PED_IN_COMBAT, c.ped, foe))) {
+                // IS_PED_IN_COMBAT says no even while they shoot (seen in game 2026-12-14): a repeat order only when
+                // it isn't shooting, isn't close to its target and hasn't moved for a while.
+                const bool busy = PED::IS_PED_SHOOTING(c.ped) || dist2d(at, coords(foe)) < 25.f ||
+                                  dist2d(at, c.fightPos) > 1.5f;
+                if (t >= c.combatAt) c.fightPos = at;
+                if (foe != c.target || (t >= c.combatAt && !busy && !vh::invoke<bool>(id::IS_PED_IN_COMBAT, c.ped, foe))) {
                     if (foe != c.target) logf("crew %d takes on a defender %.0f m away", c.rid, dist2d(at, coords(foe)));
                     else logf("crew %d: not fighting yet, order again", c.rid);
                     c.target = foe;
                     c.following = false;
-                    c.combatAt = t + 4000;
-                    TASK::CLEAR_PED_TASKS(c.ped, FALSE, FALSE);  // drop the follow task first
+                    c.combatAt = t + 6000;
+                    if (foe != c.target || !busy) TASK::CLEAR_PED_TASKS(c.ped, FALSE, FALSE);  // drop the follow task first
                     PED::REMOVE_PED_DEFENSIVE_AREA(c.ped, FALSE);
                     PED::REGISTER_TARGET(c.ped, foe, TRUE);
                     vh::invoke<void>(id::TASK_COMBAT_PED, c.ped, foe, 0u, 0, 0, 0);
