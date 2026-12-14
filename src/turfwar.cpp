@@ -1732,7 +1732,8 @@ void hardenCrew(const Ped& p) {
     for (int f : {ca::AlwaysFlee, ca::CanBeOverwhelmed}) PED::SET_PED_COMBAT_ATTRIBUTES(p, f, FALSE);
 }
 
-void makeOurs(const Ped& p) {
+// join: also into your ped group (out of a fight only: the group's follow task cancels combat, per Kerosene).
+void makeOurs(const Ped& p, bool join = true) {
     const Ped m = me();
     LAW::_SET_PED_LAW_BEHAVIOUR(p, 0);
     const Hash side = PED::GET_PED_RELATIONSHIP_GROUP_HASH(m);
@@ -1742,7 +1743,7 @@ void makeOurs(const Ped& p) {
         ENTITY::SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP(p, FALSE, side);
     }
     const Entity group = PED::GET_PED_GROUP_INDEX(m);
-    if (group.valid()) {
+    if (join && group.valid()) {
         PED::SET_PED_AS_GROUP_MEMBER(p, group);
         PED::SET_PED_CAN_TELEPORT_TO_GROUP_LEADER(p, group, FALSE);  // the game's catch-up pop looks like a respawn
     }
@@ -2477,20 +2478,26 @@ void updateCrew() {
             continue;
         }
 
-        // In a war: fight the nearest defender.
+        // In a war: fight a defender, the one it has until that one is down or far, then the nearest. Out of your
+        // ped group while fighting (its follow task would cancel the fight); back in after.
         if (g_war.on && !veh.valid()) {
-            const Ped foe = nearestDefender(at);
+            Ped foe = c.target;
+            if (!foe.valid() || !exists(foe) || isKilled(foe) || dist2d(at, coords(foe)) > 70.f) foe = nearestDefender(at);
             if (foe.valid()) {
+                if (PED::IS_PED_GROUP_MEMBER(c.ped, PED::GET_PED_GROUP_INDEX(m), FALSE)) PED::REMOVE_PED_FROM_GROUP(c.ped);
                 if (c.riding) TASK::TASK_LEAVE_ANY_VEHICLE(c.ped, 0, 0), c.riding = false;
                 // A new target, or not fighting it some seconds after the order: (re)issue it. Not every tick: a
                 // combat task given again and again before it starts keeps the ped standing still.
                 if (foe != c.target || (t >= c.combatAt && !vh::invoke<bool>(id::IS_PED_IN_COMBAT, c.ped, foe))) {
+                    if (foe != c.target) logf("crew %d takes on a defender %.0f m away", c.rid, dist2d(at, coords(foe)));
+                    else logf("crew %d: not fighting yet, order again", c.rid);
                     c.target = foe;
                     c.following = false;
                     c.combatAt = t + 4000;
                     TASK::CLEAR_PED_TASKS(c.ped, FALSE, FALSE);  // drop the follow task first
+                    PED::REMOVE_PED_DEFENSIVE_AREA(c.ped, FALSE);
+                    PED::REGISTER_TARGET(c.ped, foe, TRUE);
                     vh::invoke<void>(id::TASK_COMBAT_PED, c.ped, foe, 0u, 0, 0, 0);
-                    logf("crew %d fights a defender %.0f m away", c.rid, dist2d(at, coords(foe)));
                 }
                 continue;
             }
@@ -2537,12 +2544,13 @@ void updateCrew() {
     }
 }
 
+bool crewFighting() { return g_war.on || g_attack.phase == Attack::Live; }
 uint64_t g_nextCrewSide = 0;
 void keepCrewOurs() {
     if (now() < g_nextCrewSide) return;
     g_nextCrewSide = now() + 2000;
     for (const CrewMember& c : g_crew)
-        if (c.deadAt == 0 && exists(c.ped)) makeOurs(c.ped), PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(c.ped, TRUE);
+        if (c.deadAt == 0 && exists(c.ped)) makeOurs(c.ped, !crewFighting()), PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(c.ped, TRUE);
 }
 
 // The crew you had: brought back a few seconds after the game is ready (a restart, a reload).
