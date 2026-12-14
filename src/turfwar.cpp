@@ -1,0 +1,2028 @@
+// Vice Wars: a gang turf war mod for GTA VI story mode, on ViceHook. Files keep the TurfWar name.
+//
+// Milestone 1: gangs and turfs.
+//   - Gangs (TurfWar\gangs.txt) and turfs (TurfWar\turfs.txt), written from defaults on first start and then the
+//     player's to edit. Who owns each turf is kept in TurfWar\save.ini.
+//   - Every turf is a circle on the map in its owner's colour (a blip style), with a dot at its centre.
+//   - Takeover: inside a rival turf, start a war from the menu. Defenders spawn in waves and fight you; clear them
+//     all and the turf is yours. Dying or staying out of the turf too long loses the war.
+//   - Gang viewer (dev tool): spawns each gang model in front of you, to choose which fit which gang.
+//   - One key (F11 unless changed in TurfWar.ini) opens the menu: Up/Down, Enter, Backspace.
+//
+// Natives and how they are called follow Leonida Undead (ssyst3mfr/leonida-undead, MIT) and Kerosene (ACDevkit,
+// MIT), both tested on 1.0.2.1. Spawning and weapons use ViceHook's own spawnPed and giveWeapon.
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "natives.h"  // ViceHook SDK: main.h, types.h, nativecaller.h
+
+namespace {
+
+constexpr const char* kVersion = "0.3.0-dev";
+
+// ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
+namespace id {
+constexpr uint64_t PLAYER_PED_ID = 0x6471F11FF69D8A77ull;
+constexpr uint64_t GET_ENTITY_COORDS = 0x6C660BB25792A0F9ull;
+constexpr uint64_t GET_ENTITY_HEADING = 0x91D0AAF83DCF226Aull;
+constexpr uint64_t DOES_ENTITY_EXIST = 0xD1F0E9882BD42914ull;
+constexpr uint64_t IS_ENTITY_DEAD = 0x18AFB44582A4E077ull;
+constexpr uint64_t IS_ENTITY_A_PED = 0xD225B15A307E896Eull;
+constexpr uint64_t IS_ENTITY_A_VEHICLE = 0xA03313B33C26950Bull;
+constexpr uint64_t SET_ENTITY_VISIBLE = 0x37B27ED0E86B4B03ull;
+constexpr uint64_t SET_ENTITY_AS_MISSION_ENTITY = 0xF7D1A79123E63D77ull;
+constexpr uint64_t DELETE_PED = 0x066C9A3A33F10EBFull;
+constexpr uint64_t DELETE_VEHICLE = 0x73B58F071DF56F62ull;
+constexpr uint64_t DELETE_ENTITY = 0x42E65B68B32C7387ull;
+constexpr uint64_t REQUEST_MODEL = 0x9DB903CF05D701C5ull;
+constexpr uint64_t HAS_MODEL_LOADED = 0x622A2E49ED7C4747ull;
+constexpr uint64_t SET_MODEL_AS_NO_LONGER_NEEDED = 0xD742B065B5269106ull;
+constexpr uint64_t GET_GROUND_Z_AND_NORMAL = 0x9CE61954D5D63565ull;
+constexpr uint64_t TASK_COMBAT_PED = 0xF8453B7B0E991B7Bull;
+constexpr uint64_t IS_PED_IN_COMBAT = 0x9959D871B7A60E03ull;
+constexpr uint64_t SET_BLOCKING_OF_NON_TEMPORARY_EVENTS = 0x9268240B607556B2ull;
+constexpr uint64_t SET_PED_KEEP_TASK = 0xF043FD1068E2C789ull;
+constexpr uint64_t SET_PED_COMBAT_ATTRIBUTES = 0xF86A1FE660886B8Cull;
+constexpr uint64_t SET_PED_FLEE_ATTRIBUTES = 0x837128368F5D2EECull;
+constexpr uint64_t SET_CURRENT_PED_WEAPON = 0xAB6883F352096D4Dull;
+constexpr uint64_t GET_MAX_WANTED_LEVEL = 0x1D4867B52FB3052Eull;
+constexpr uint64_t SET_MAX_WANTED_LEVEL = 0x11DC91E6D75B42D3ull;
+constexpr uint64_t BLIP_ADD_FOR_RADIUS = 0x15C345EFBC2ED6F4ull;  // (style, v3, radius, bool) -> blip
+constexpr uint64_t BLIP_ADD_FOR_COORDS = 0x09692FFDAAB262ACull;  // (style, v3) -> blip
+constexpr uint64_t BLIP_SET_ATTACHED = 0x62918CED7CBC0752ull;    // (blip, entity, 0x48C76438, 0, true) -> blip
+constexpr uint64_t SET_BLIP_SPRITE = 0xF812ADA38B08B2CDull;
+constexpr uint64_t SET_BLIP_SCALE = 0x84D05DA82C78BBE9ull;
+constexpr uint64_t DOES_BLIP_EXIST = 0xBF7F4C4E327D05E8ull;
+constexpr uint64_t REMOVE_BLIP = 0xB8555AB50D3C3625ull;          // (pointer to the blip cell)
+}  // namespace id
+
+// Every gang model the game has (ViceHook's spawn list, menu/spawnlist.h). The gang viewer walks through these.
+const char* const kGangModels[] = {
+    "g_f_m_cashcity_00", "g_f_m_fap_02", "g_f_m_finalchapter_00", "g_f_m_guardia_00", "g_f_m_kingfishers_00",
+    "g_f_m_koltandassoc_00", "g_f_m_m7mara_00", "g_f_m_polillanegra_00", "g_f_m_san4san_00", "g_m_m_cashcity_00",
+    "g_m_m_cmp_ccart_00", "g_m_m_cmp_ccart_grd_00", "g_m_m_cmp_chop_00", "g_m_m_cmp_chop_grd_00",
+    "g_m_m_cmp_cmush_00", "g_m_m_cmp_cmush_grd_00", "g_m_m_cmp_drgkp_grd_00", "g_m_m_cmp_ectsy_00",
+    "g_m_m_cmp_grlab_00", "g_m_m_cmp_indwg_00", "g_m_m_cmp_indwg_grd_00", "g_m_m_cmp_narbr_00",
+    "g_m_m_cmp_wpnex_00", "g_m_m_cmp_wpnex_grd_00", "g_m_m_coa_cartel_00", "g_m_m_fap_00", "g_m_m_fap_01",
+    "g_m_m_fap_02", "g_m_m_finalchapter_00", "g_m_m_finalchapter_grd_00", "g_m_m_finalchapter_ldr_00",
+    "g_m_m_fro_barbw_00", "g_m_m_fro_cigar_00", "g_m_m_fro_exotc_00", "g_m_m_fro_gasme_00", "g_m_m_guardia_00",
+    "g_m_m_guardia_grd_00", "g_m_m_guardia_ldr_00", "g_m_m_italian_mafia_00", "g_m_m_italian_mafia_01",
+    "g_m_m_italian_mafia_02", "g_m_m_kingfishers_00", "g_m_m_kingfishers_grd_00", "g_m_m_kingfishers_ldr_00",
+    "g_m_m_koltandassoc_00", "g_m_m_koltandassoc_grd_00", "g_m_m_koltandassoc_ldr_00", "g_m_m_m7mara_00",
+    "g_m_m_m7mara_01", "g_m_m_m7mara_grd_00", "g_m_m_m7mara_ldr_00", "g_m_m_penthouse_security_00",
+    "g_m_m_penthouse_security_01", "g_m_m_polillanegra_00", "g_m_m_polillanegra_01", "g_m_m_polillanegra_02",
+    "g_m_m_polillanegra_grd_00", "g_m_m_polillanegra_ldr_00", "g_m_m_san4san_00", "g_m_m_san4san_cooks_00",
+    "g_m_m_san4san_grd_00", "g_m_m_san4san_ldr_00",
+};
+constexpr int kGangModelCount = int(sizeof(kGangModels) / sizeof(kGangModels[0]));
+
+// ---- Files, log, time ---------------------------------------------------------------------------------------------
+std::wstring g_dir;      // the folder of the .asi (the mods folder)
+std::wstring g_dataDir;  // g_dir\TurfWar
+FILE* g_log = nullptr;
+std::mt19937 g_rng{std::random_device{}()};
+
+uint64_t now() { return GetTickCount64(); }
+float frand(float a, float b) { return std::uniform_real_distribution<float>(a, b)(g_rng); }
+int irand(int n) { return n <= 1 ? 0 : std::uniform_int_distribution<int>(0, n - 1)(g_rng); }
+
+void logf(const char* fmt, ...) {
+    char line[768];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    if (!g_log) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    fprintf(g_log, "%02d:%02d:%02d.%03d %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, line);
+    fflush(g_log);
+}
+
+void notifyf(const char* fmt, ...) {
+    char line[256];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    showNotification(line);
+    logf("notify: %s", line);
+}
+
+std::wstring widen(const std::string& s) {
+    if (s.empty()) return L"";
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), nullptr, 0);
+    std::wstring w(size_t(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), w.data(), n);
+    return w;
+}
+
+std::string trim(const std::string& s) {
+    const size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return "";
+    const size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
+std::vector<std::string> split(const std::string& s, char sep) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    for (;;) {
+        const size_t at = s.find(sep, start);
+        out.push_back(trim(s.substr(start, at == std::string::npos ? std::string::npos : at - start)));
+        if (at == std::string::npos) break;
+        start = at + 1;
+    }
+    return out;
+}
+
+bool fileExists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// Reads a text file's lines, without comments (#) and blank lines.
+std::vector<std::string> readLines(const std::wstring& path) {
+    std::vector<std::string> out;
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return out;
+    char buf[1024];
+    while (fgets(buf, sizeof(buf), f)) {
+        std::string l = trim(buf);
+        if (l.size() >= 3 && uint8_t(l[0]) == 0xEF && uint8_t(l[1]) == 0xBB && uint8_t(l[2]) == 0xBF) l = trim(l.substr(3));
+        if (!l.empty() && l[0] != '#') out.push_back(l);
+    }
+    fclose(f);
+    return out;
+}
+
+void writeIfMissing(const std::wstring& path, const char* text) {
+    if (fileExists(path)) return;
+    if (FILE* f = _wfopen(path.c_str(), L"wb")) {
+        fputs(text, f);
+        fclose(f);
+        logf("created %ls from defaults", path.c_str());
+    }
+}
+
+// ---- Hashes -------------------------------------------------------------------------------------------------------
+uint32_t joaat(const char* s) {
+    uint32_t h = 0;
+    for (; *s; ++s) {
+        char c = *s;
+        if (c >= 'A' && c <= 'Z') c = char(c + 32);
+        h += uint8_t(c);
+        h += h << 10;
+        h ^= h >> 6;
+    }
+    h += h << 3;
+    h ^= h >> 11;
+    h += h << 15;
+    return h;
+}
+
+// A model key: the low 64 bits of MurmurHash3 x64_128 (seed 0) of the lowercase name (ViceHook, tools/spawnlist.py).
+uint64_t rotl64(uint64_t x, int r) { return (x << r) | (x >> (64 - r)); }
+uint64_t fmix64(uint64_t k) {
+    k ^= k >> 33;
+    k *= 0xFF51AFD7ED558CCDull;
+    k ^= k >> 33;
+    k *= 0xC4CEB9FE1A85EC53ull;
+    return k ^ (k >> 33);
+}
+uint64_t modelKey(const std::string& name) {
+    std::string s = name;
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c = char(c + 32);
+    const uint8_t* d = reinterpret_cast<const uint8_t*>(s.data());
+    const size_t len = s.size();
+    const uint64_t c1 = 0x87C37B91114253D5ull, c2 = 0x4CF5AD432745937Full;
+    uint64_t h1 = 0, h2 = 0;
+    const size_t blocks = len / 16;
+    for (size_t i = 0; i < blocks; ++i) {
+        uint64_t k1, k2;
+        memcpy(&k1, d + i * 16, 8);
+        memcpy(&k2, d + i * 16 + 8, 8);
+        k1 *= c1, k1 = rotl64(k1, 31), k1 *= c2, h1 ^= k1;
+        h1 = rotl64(h1, 27), h1 += h2, h1 = h1 * 5 + 0x52DCE729;
+        k2 *= c2, k2 = rotl64(k2, 33), k2 *= c1, h2 ^= k2;
+        h2 = rotl64(h2, 31), h2 += h1, h2 = h2 * 5 + 0x38495AB5;
+    }
+    const uint8_t* tail = d + blocks * 16;
+    uint64_t k1 = 0, k2 = 0;
+    const size_t rest = len & 15;
+    for (size_t i = rest; i > 8; --i) k2 ^= uint64_t(tail[i - 1]) << ((i - 9) * 8);
+    if (rest > 8) k2 *= c2, k2 = rotl64(k2, 33), k2 *= c1, h2 ^= k2;
+    for (size_t i = std::min<size_t>(rest, 8); i > 0; --i) k1 ^= uint64_t(tail[i - 1]) << ((i - 1) * 8);
+    if (rest > 0) k1 *= c1, k1 = rotl64(k1, 31), k1 *= c2, h1 ^= k1;
+    h1 ^= len, h2 ^= len;
+    h1 += h2, h2 += h1;
+    h1 = fmix64(h1), h2 = fmix64(h2);
+    h1 += h2;
+    return h1;
+}
+
+bool selfTest() {
+    struct { const char* name; uint64_t key; } known[] = {
+        {"player_story000_00", 0x6B13B6B43F959856ull},
+        {"g_m_m_cashcity_00", 0x724ABB11BF7F968Full},
+        {"g_m_m_italian_mafia_00", 0x60EF4825CE79BDFEull},
+        {"g_m_m_m7mara_00", 0x738D7DEA1347CCC9ull},
+    };
+    bool ok = true;
+    for (const auto& k : known) {
+        const uint64_t got = modelKey(k.name);
+        if (got != k.key) ok = false, logf("SELF-TEST FAILED: %s -> %016llX, want %016llX", k.name, got, k.key);
+    }
+    if (ok) logf("self-test: model keys ok");
+    return ok;
+}
+
+// ---- Game helpers (script fibers only) ----------------------------------------------------------------------------
+Ped me() { return vh::invoke<Entity>(id::PLAYER_PED_ID); }
+bool exists(const Entity& e) { return e.valid() && vh::invoke<bool>(id::DOES_ENTITY_EXIST, e); }
+bool isDead(const Entity& e) { return vh::invoke<bool>(id::IS_ENTITY_DEAD, e); }
+Vector3 coords(const Entity& e) { return vh::invoke<Vector3>(id::GET_ENTITY_COORDS, e, FALSE); }
+float heading(const Entity& e) { return vh::invoke<float>(id::GET_ENTITY_HEADING, e); }
+float dist2d(const Vector3& a, const Vector3& b) { return std::hypot(a.x - b.x, a.y - b.y); }
+Vector3 vec(float x, float y, float z) {
+    Vector3 v;
+    v.x = x, v.y = y, v.z = z;
+    return v;
+}
+// Headings are radians: 0 faces north (+Y), +pi/2 west (-X).
+float headingTo(const Vector3& from, const Vector3& to) { return std::atan2(-(to.x - from.x), to.y - from.y); }
+
+bool groundZ(float x, float y, float fromZ, float* z) {
+    alignas(16) float found[4] = {};
+    alignas(16) float normal[4] = {};
+    if (!vh::invoke<bool>(id::GET_GROUND_Z_AND_NORMAL, vec(x, y, fromZ), reinterpret_cast<uint64_t>(found),
+                          reinterpret_cast<uint64_t>(normal)))
+        return false;
+    *z = found[0];
+    return std::isfinite(*z);
+}
+
+// The DELETE_* natives take the address of a reference they clear (Kerosene, as in Leonida Undead).
+bool deleteEntity(const Entity& e) {
+    if (!exists(e)) return true;
+    if (e == me()) return false;
+    vh::invoke<void>(id::SET_ENTITY_AS_MISSION_ENTITY, e, TRUE, TRUE);
+    alignas(16) Entity ref = e;
+    if (vh::invoke<bool>(id::IS_ENTITY_A_PED, ref)) vh::invoke<void>(id::DELETE_PED, reinterpret_cast<uint64_t>(&ref));
+    else if (vh::invoke<bool>(id::IS_ENTITY_A_VEHICLE, ref)) vh::invoke<void>(id::DELETE_VEHICLE, reinterpret_cast<uint64_t>(&ref));
+    else vh::invoke<void>(id::DELETE_ENTITY, reinterpret_cast<uint64_t>(&ref));
+    if (exists(e)) {
+        ref = e;
+        vh::invoke<void>(id::DELETE_ENTITY, reinterpret_cast<uint64_t>(&ref));
+    }
+    return !exists(e);
+}
+
+bool loadModel(uint64_t key, int timeoutMs) {  // waits: worker fiber only
+    vh::invoke<void>(id::REQUEST_MODEL, key, FALSE);
+    for (int waited = 0; waited < timeoutMs; waited += 50) {
+        if (vh::invoke<bool>(id::HAS_MODEL_LOADED, key)) return true;
+        WAIT(50);
+        vh::invoke<void>(id::REQUEST_MODEL, key, FALSE);
+    }
+    return vh::invoke<bool>(id::HAS_MODEL_LOADED, key);
+}
+
+// Spawns a ped of a model and waits for it: worker fiber only.
+bool makePed(const std::string& model, Vector3 pos, float h, Ped* out) {
+    const uint64_t key = modelKey(model);
+    if (!loadModel(key, 3000)) logf("model %s not loaded in time, trying anyway", model.c_str());
+    const bool ok = spawnPed(key, pos, h, out) && out->valid();
+    vh::invoke<void>(id::SET_MODEL_AS_NO_LONGER_NEEDED, key);
+    if (!ok) {
+        logf("spawn of %s refused (see ViceHook.log)", model.c_str());
+        return false;
+    }
+    vh::invoke<void>(id::SET_ENTITY_VISIBLE, *out, TRUE);  // async creation leaves peds hidden (Leonida Undead)
+    vh::invoke<void>(id::SET_ENTITY_AS_MISSION_ENTITY, *out, TRUE, TRUE);
+    return true;
+}
+
+// ---- Blips --------------------------------------------------------------------------------------------------------
+// Blips live as long as the game runs, also across a plugin reload (Insert), when this plugin can't remove them. So
+// every blip id goes into TurfWar\blips.tmp with the game's process id, and the next load in the same game removes
+// the old ones first. A new game run has new blips: the file is then ignored.
+std::vector<int> g_liveBlips;
+bool g_blipsDirty = false;
+
+void removeBlip(int& blip) {
+    if (!blip) return;
+    alignas(16) uint64_t cell[2] = {uint64_t(uint32_t(blip)), 0};
+    vh::invoke<void>(id::REMOVE_BLIP, reinterpret_cast<uint64_t>(cell));
+    g_liveBlips.erase(std::remove(g_liveBlips.begin(), g_liveBlips.end(), blip), g_liveBlips.end());
+    g_blipsDirty = true;
+    blip = 0;
+}
+
+int track(int blip) {
+    if (blip) g_liveBlips.push_back(blip), g_blipsDirty = true;
+    return blip;
+}
+
+void saveBlipList() {
+    if (!g_blipsDirty) return;
+    g_blipsDirty = false;
+    if (FILE* f = _wfopen((g_dataDir + L"\\blips.tmp").c_str(), L"w")) {
+        fprintf(f, "%lu", GetCurrentProcessId());
+        for (int b : g_liveBlips) fprintf(f, " %d", b);
+        fclose(f);
+    }
+}
+
+void removeStaleBlips() {
+    FILE* f = _wfopen((g_dataDir + L"\\blips.tmp").c_str(), L"r");
+    if (!f) return;
+    unsigned long pid = 0;
+    int removed = 0;
+    if (fscanf(f, "%lu", &pid) == 1 && pid == GetCurrentProcessId()) {
+        int b = 0;
+        while (fscanf(f, "%d", &b) == 1)
+            if (b && vh::invoke<bool>(id::DOES_BLIP_EXIST, b)) {
+                alignas(16) uint64_t cell[2] = {uint64_t(uint32_t(b)), 0};
+                vh::invoke<void>(id::REMOVE_BLIP, reinterpret_cast<uint64_t>(cell));
+                ++removed;
+            }
+    }
+    fclose(f);
+    if (removed) logf("removed %d blips left by the previous load", removed);
+}
+
+bool blipOk(int b) { return b != 0 && b != -1 && vh::invoke<bool>(id::DOES_BLIP_EXIST, b); }
+
+// The game's round area. A style that draws no circle falls back to blip_style_area (seen working in game);
+// each style's result is logged once, so the log tells which styles colour an area.
+int addAreaBlip(const Vector3& pos, float radius, const std::string& style) {
+    static std::vector<std::pair<std::string, bool>> tried;
+    auto known = [&](const std::string& s) -> int {
+        for (auto& t : tried)
+            if (t.first == s) return t.second ? 1 : 0;
+        return -1;
+    };
+    for (const std::string& s : {style, std::string("blip_style_area")}) {
+        if (known(s) == 0) continue;
+        const int b = vh::invoke<int>(id::BLIP_ADD_FOR_RADIUS, joaat(s.c_str()), pos, radius, FALSE);
+        const bool ok = blipOk(b);
+        if (known(s) < 0) tried.push_back({s, ok}), logf("area blip with %s: %s", s.c_str(), ok ? "ok" : "refused");
+        if (ok) return track(b);
+    }
+    return 0;
+}
+
+int addDotBlip(const Vector3& pos, const std::string& style, float scale) {
+    const int b = vh::invoke<int>(id::BLIP_ADD_FOR_COORDS, joaat(style.c_str()), pos);
+    if (!blipOk(b)) {
+        logf("dot blip with %s refused (%d)", style.c_str(), b);
+        return 0;
+    }
+    vh::invoke<uint64_t>(id::SET_BLIP_SCALE, b, scale);
+    return track(b);
+}
+
+int addPedBlip(const Ped& p) {
+    int b = vh::invoke<int>(id::BLIP_ADD_FOR_COORDS, joaat("blip_style_heat_vehicle"), coords(p));  // dark red
+    if (!blipOk(b)) return 0;
+    const int got = vh::invoke<int>(id::BLIP_SET_ATTACHED, b, p, int(0x48C76438u), 0, TRUE);
+    if (got != 0 && got != -1) b = got;
+    vh::invoke<void>(id::SET_BLIP_SPRITE, b, joaat("blip_npc"), FALSE);
+    vh::invoke<uint64_t>(id::SET_BLIP_SCALE, b, 0.8f);
+    return track(b);
+}
+
+// ---- Config -------------------------------------------------------------------------------------------------------
+struct Config {
+    int menuKey = VK_F11;
+    bool warNoPolice = true;
+    int policeAfter = 2;
+    int maxAlive = 4;
+    float leaveSeconds = 20.f;
+    std::string playerGang = "Your Crew";
+    std::string playerStyle = "blip_style_friendly";
+    std::vector<std::string> crewModels{"g_m_m_fap_00", "g_m_m_fap_01", "g_m_m_fap_02"};
+    uint32_t crewWeapon = 0xA0F6D6A7;  // Scorpio Nipper .38
+    int crewMax = 7;  // hard cap; your rank sets the real crew size
+} g_cfg;
+
+std::string iniString(const std::wstring& ini, const wchar_t* sec, const wchar_t* key, const char* def) {
+    wchar_t buf[1024];
+    GetPrivateProfileStringW(sec, key, widen(def).c_str(), buf, 1024, ini.c_str());
+    char out[3072];
+    WideCharToMultiByte(CP_UTF8, 0, buf, -1, out, sizeof(out), nullptr, nullptr);
+    return out;
+}
+
+void loadConfig() {
+    const std::wstring ini = g_dir + L"\\TurfWar.ini";
+    const bool fresh = !fileExists(ini);
+    writeIfMissing(ini,
+                   "; Vice Wars settings. Restart the game (or press ViceHook's reload key) after a change.\n"
+                   "[keys]\n"
+                   "; Windows virtual-key code, decimal. 122 = F11. Avoid F5-F10 under VODKA and larp (their own keys)\n"
+                   "; and F4 (ViceMenu, VISE).\n"
+                   "menu=122\n"
+                   "[player]\n"
+                   "; your gang's name and its colour on the map (a blip style, see gangs.txt)\n"
+                   "name=Your Crew\n"
+                   "style=blip_style_friendly\n"
+                   "[war]\n"
+                   "; 1 = no police while a turf war is on (your wanted level is cleared when it starts)\n"
+                   "no_police=1\n"
+                   "; stars you get a few seconds after a war you survive: the police come to look (0 = none)\n"
+                   "police_after=2\n"
+                   "; defenders alive at once\n"
+                   "max_alive=4\n"
+                   "; seconds you may be outside the turf before the war is lost\n"
+                   "leave_seconds=20\n"
+                   "[crew]\n"
+                   "; your recruits: ped models (comma separated; the menu's gang viewer shows them all), their weapon\n"
+                   "; (a key from gangs.txt's list) and a hard cap on its size (your rank sets the real size)\n"
+                   "models=g_m_m_fap_00, g_m_m_fap_01, g_m_m_fap_02\n"
+                   "weapon=0xA0F6D6A7\n"
+                   "max=7\n");
+    if (!fresh) {
+        // TurfWar.ini from 0.0.1 had a toggle key on F10, which VODKA uses for its own menu: move to the new key.
+        if (GetPrivateProfileIntW(L"keys", L"menu", 0, ini.c_str()) == 0)
+            WritePrivateProfileStringW(L"keys", L"menu", L"122", ini.c_str());
+    }
+    g_cfg.menuKey = int(GetPrivateProfileIntW(L"keys", L"menu", VK_F11, ini.c_str()));
+    g_cfg.playerGang = iniString(ini, L"player", L"name", "Your Crew");
+    g_cfg.playerStyle = iniString(ini, L"player", L"style", "blip_style_friendly");
+    g_cfg.warNoPolice = GetPrivateProfileIntW(L"war", L"no_police", 1, ini.c_str()) != 0;
+    g_cfg.policeAfter = std::clamp(int(GetPrivateProfileIntW(L"war", L"police_after", 2, ini.c_str())), 0, 5);
+    g_cfg.maxAlive = std::clamp(int(GetPrivateProfileIntW(L"war", L"max_alive", 4, ini.c_str())), 1, 12);
+    g_cfg.leaveSeconds = float(std::clamp(int(GetPrivateProfileIntW(L"war", L"leave_seconds", 20, ini.c_str())), 5, 300));
+    std::vector<std::string> models;
+    for (const std::string& m : split(iniString(ini, L"crew", L"models", "g_m_m_fap_00, g_m_m_fap_01, g_m_m_fap_02"), ','))
+        if (!m.empty()) models.push_back(m);
+    if (!models.empty()) g_cfg.crewModels = models;
+    g_cfg.crewWeapon = uint32_t(strtoul(iniString(ini, L"crew", L"weapon", "0xA0F6D6A7").c_str(), nullptr, 0));
+    g_cfg.crewMax = std::clamp(int(GetPrivateProfileIntW(L"crew", L"max", 7, ini.c_str())), 1, 7);
+    logf("crew: %zu models, weapon %08X, max %d", g_cfg.crewModels.size(), g_cfg.crewWeapon, g_cfg.crewMax);
+    logf("config: menu key %d, player gang \"%s\" (%s), no police %d, max alive %d, leave %.0f s", g_cfg.menuKey,
+         g_cfg.playerGang.c_str(), g_cfg.playerStyle.c_str(), int(g_cfg.warNoPolice), g_cfg.maxAlive, g_cfg.leaveSeconds);
+}
+
+// ---- Gangs and turfs ----------------------------------------------------------------------------------------------
+const char* kDefaultGangs =
+    "# Vice Wars gangs, one per line:\n"
+    "#   id | name | map colour (blip style) | ped models, comma separated | weapons, comma separated | defenders\n"
+    "# Blip styles and their colours (as the game's blip data has them, from Kerosene): blip_style_friendly light blue,\n"
+    "# blip_style_cop dark blue, blip_style_enemy dark red, blip_style_companion teal, blip_style_dead black,\n"
+    "# blip_style_investigation grey, blip_style_objective pink, blip_style_activity lavender, blip_style_store white.\n"
+    "# Models: the gang viewer in the menu shows every g_m_* / g_f_* model. Weapons: 32-bit keys from ViceMenu's list\n"
+    "# (0x63701876 Duke 1922 Pistol, 0xA0F6D6A7 Scorpio Nipper .38, 0xB0942FB7 Hawk & Little .38, 0x5875B5DC Klose K17,\n"
+    "# 0x9B877501 Vom Feuer VF5 SMG, 0x42A2194A Schlamm DW-9 SMG, 0xF6A49C8C Shrewsbury Hobo Shotgun,\n"
+    "# 0xDD26FA33 Mason & Keen Shortstraw, 0xA4C51AAE Girardi Super400, 0x5DD5E66D Kozlov KZ-59,\n"
+    "# 0x298D4E30 Duke 556 Assault Rifle, 0x29E48687 Baseball Bat).\n"
+    "# Defenders: how many fight for a turf of this gang in a takeover.\n"
+    "# Each gang's boss, lieutenants, personality, member names and lines are in gangs\\<id>.ini.\n"
+    "lowtide | Low Tide Boys | blip_style_activity | g_m_m_cashcity_00, g_f_m_cashcity_00 | 0xA0F6D6A7, 0x9B877501, 0xF6A49C8C | 8\n"
+    "manglares | Los Manglares | blip_style_objective | g_m_m_polillanegra_00, g_m_m_polillanegra_01, g_m_m_polillanegra_02, g_f_m_polillanegra_00 | 0x63701876, 0x9B877501, 0x5DD5E66D | 10\n"
+    "gatorroad | Gator Road MC | blip_style_enemy | g_m_m_kingfishers_00, g_f_m_kingfishers_00 | 0xF6A49C8C, 0xDD26FA33, 0x29E48687 | 10\n"
+    "bellacqua | The Bellacqua Family | blip_style_store | g_m_m_italian_mafia_00, g_m_m_italian_mafia_01, g_m_m_italian_mafia_02 | 0xB0942FB7, 0xA4C51AAE, 0x298D4E30 | 12\n"
+    "sangre | Sangre Azul | blip_style_investigation | g_m_m_coa_cartel_00, g_m_m_guardia_00, g_f_m_guardia_00 | 0x5DD5E66D, 0x298D4E30, 0x42A2194A | 14\n";
+
+// Default profiles, written to TurfWar\gangs\<id>.ini when missing. Invented characters. Lines: several per key,
+// separated by "|"; {turf} is the turf, {you} your gang.
+struct DefaultProfile {
+    const char* id;
+    const char* text;
+};
+const DefaultProfile kDefaultProfiles[] = {
+    {"lowtide",
+     "[gang]\n"
+     "; aggressive, territorial, business, expansive or unpredictable\n"
+     "personality=aggressive\n"
+     "bio=Key Lento's corner boys. Young, loud and quick to shoot; they hit back the same night.\n"
+     "[boss]\nname=Desmond Pike\nnickname=Tidewater\nmodel=g_m_m_cashcity_00\n"
+     "[lieutenants]\nl1=Shorty Mack, g_m_m_cashcity_00\nl2=Kelz, g_f_m_cashcity_00\n"
+     "[names]\nnames=Rollo, Dee, Junebug, Smoke, Tiny, Bishop, Reef, Moe, Skeeter, Nia\n"
+     "[lines]\n"
+     "war_start=You came to Low Tide? Bad tide for you.|Boys, {turf} got visitors. Send 'em back wet.|"
+     "{you}? Never heard of you. Won't have to.\n"
+     "war_won={turf} was ours before you could walk. We'll be back.|Enjoy it while it lasts.\n"
+     "war_lost=Told you. The tide always comes back.|{turf} stays Low Tide. Go home.\n"},
+    {"manglares",
+     "[gang]\npersonality=territorial\n"
+     "bio=Smugglers from the mangroves. They don't want your streets, but touch theirs and they never forget.\n"
+     "[boss]\nname=Ines Ocampo\nnickname=La Viuda\nmodel=g_m_m_polillanegra_ldr_00\n"
+     "[lieutenants]\nl1=Teo Garza, g_m_m_polillanegra_grd_00\nl2=Paloma Reyes, g_f_m_polillanegra_00\n"
+     "[names]\nnames=Chuy, Nando, Lalo, Beto, Rafa, Yesi, Mono, Tono, Cuervo, Flaca\n"
+     "[lines]\n"
+     "war_start=The water hides a lot of bodies, {you}.|{turf} is ours. Every root of it.|"
+     "My husband said the same thing you're thinking. Ask him how it went.\n"
+     "war_won=Take {turf}. Count the days you keep it.|The mangroves grow back. So do we.\n"
+     "war_lost=Go home, little crew.|Nobody takes from La Viuda.\n"},
+    {"gatorroad",
+     "[gang]\npersonality=unpredictable\n"
+     "bio=A biker club off the swamp roads. Nobody knows what they'll do next, including them.\n"
+     "[boss]\nname=Wade Holloway\nnickname=Gator\nmodel=g_m_m_kingfishers_ldr_00\n"
+     "[lieutenants]\nl1=Buck Tanner, g_m_m_kingfishers_grd_00\nl2=Lurlene Pratt, g_f_m_kingfishers_00\n"
+     "[names]\nnames=Cooter, Hank, Dusty, Jolene, Boone, Tater, Red, Clem, Earl, Darlene\n"
+     "[lines]\n"
+     "war_start=Y'all picked the wrong road.|Fire up the bikes, somebody's knockin' on {turf}.|"
+     "Gator's hungry today.\n"
+     "war_won=Keep {turf}. We'll take somethin' else.|Ain't over. Ain't never over.\n"
+     "war_lost=Run along now.|Swamp eats city boys.\n"},
+    {"bellacqua",
+     "[gang]\npersonality=business\n"
+     "bio=An old family with old money. Well armed, well paid, and they'd rather make a deal than a mess.\n"
+     "[boss]\nname=Salvatore Bellacqua\nnickname=Uncle Sal\nmodel=g_m_m_italian_mafia_02\n"
+     "[lieutenants]\nl1=Vinnie Two-Times, g_m_m_italian_mafia_01\nl2=Carla Bellacqua, g_m_m_italian_mafia_00\n"
+     "[names]\nnames=Paulie, Frankie, Joey, Nicky, Tommy, Sonny, Gino, Rocco, Dom, Lou\n"
+     "[lines]\n"
+     "war_start=This is bad for business, {you}. Yours.|{turf} pays us. It'll pay for your funeral too.|"
+     "You should have called first.\n"
+     "war_won=Fine. {turf} is yours. For now we talk numbers, later we talk.|You've got some nerve. I respect that. "
+     "Briefly.\n"
+     "war_lost=Nothing personal. Strictly business.|Next time, make an appointment.\n"},
+    {"sangre",
+     "[gang]\npersonality=expansive\n"
+     "bio=A cartel arm that wants the whole coast. Disciplined, many, and always looking for the next block.\n"
+     "[boss]\nname=Aurelio Vance\nnickname=El Contador\nmodel=g_m_m_guardia_ldr_00\n"
+     "[lieutenants]\nl1=Doc Salas, g_m_m_guardia_grd_00\nl2=Marisol Ibarra, g_f_m_guardia_00\n"
+     "[names]\nnames=Ochoa, Ferro, Cano, Duran, Villa, Pardo, Soto, Rey, Nieto, Cruz\n"
+     "[lines]\n"
+     "war_start=I've already counted what {turf} costs you.|Send them all. Every one.|"
+     "You are a line in my books, {you}. A short one.\n"
+     "war_won=A loss on paper. We'll balance it.|{turf} goes in the red column. Temporarily.\n"
+     "war_lost=Predictable.|The numbers never lie.\n"},
+};
+
+
+// District centres: medians of the places in each district of "GTA VI Landmarks Data" (CC BY 4.0, gtadb.org and
+// contributors, via Kerosene's data/locations.txt). Approximate.
+// Positions from "GTA VI Landmarks Data" (CC BY 4.0, gtadb.org and contributors, via Kerosene's
+// data/locations.txt): Key Lento's places grouped into blocks, and Vice City's district centres. Approximate.
+const char* kDefaultTurfs =
+    "# Vice Wars turfs, one per line:   name | x, y | radius in metres | gang id of its first owner\n"
+    "# Owner \"player\" is a turf of yours. The menu's \"Add turf here\" appends one where you stand.\n"
+    "# Who owns a turf now is kept in save.ini (the menu's \"Reset all turfs\" goes back to this file).\n"
+    "#\n"
+    "# Key Lento: small blocks, for testing\n"
+    "Home Block | -2320, -5520 | 55 | player\n"
+    "Bert's Block | -2210, -5455 | 45 | lowtide\n"
+    "Anchor Corner | -2215, -5240 | 55 | lowtide\n"
+    "Supermarket Row | -2035, -5350 | 55 | gatorroad\n"
+    "Firehouse Lane | -1985, -5205 | 45 | gatorroad\n"
+    "Gift Shop Strip | -2397, -5880 | 45 | manglares\n"
+    "Marina | -2535, -5870 | 60 | manglares\n"
+    "Bank Corner | -2665, -6200 | 60 | bellacqua\n"
+    "Wonder Whale | -2950, -6440 | 55 | sangre\n"
+    "Strip Mall | -3106, -6520 | 50 | sangre\n"
+    "#\n"
+    "# Vice City: one block in each district centre\n"
+    "Little Cuba | -1210, 89 | 70 | manglares\n"
+    "Salton | -1511, -239 | 80 | manglares\n"
+    "Balsero | -2244, 610 | 70 | manglares\n"
+    "Rockridge | -1248, 945 | 70 | lowtide\n"
+    "La Perle | -1057, 1292 | 70 | lowtide\n"
+    "Southside | -1829, -2100 | 80 | lowtide\n"
+    "Crosstown | -629, 1402 | 70 | gatorroad\n"
+    "Stockyard | -349, 1774 | 60 | gatorroad\n"
+    "Downtown | -559, -196 | 80 | bellacqua\n"
+    "Bayside | -408, 910 | 70 | bellacqua\n"
+    "Decor District | -246, 2212 | 60 | bellacqua\n"
+    "Tequesta | -874, -1013 | 80 | sangre\n"
+    "Peacock Bay | -1197, -1747 | 70 | sangre\n";
+
+const std::string kPlayerId = "player";
+
+struct Person {
+    std::string name, model;
+};
+
+enum class Personality { Aggressive, Territorial, Business, Expansive, Unpredictable };
+const char* kPersonalityNames[] = {"aggressive", "territorial", "business", "expansive", "unpredictable"};
+
+struct Gang {
+    std::string id, name, style;
+    std::vector<std::string> models;
+    std::vector<uint32_t> weapons;
+    int defenders = 8;
+    // profile (gangs\<id>.ini)
+    Personality personality = Personality::Aggressive;
+    std::string bio, bossNick;
+    Person boss;
+    std::vector<Person> lieutenants;
+    std::vector<std::string> names, linesStart, linesWon, linesLost;
+};
+
+struct Turf {
+    std::string name;
+    Vector3 center;
+    float radius = 150.f;
+    std::string firstOwner, owner;
+    int areaBlip = 0, dotBlip = 0;
+    float stash = 0.f;  // income waiting to be collected (your turfs)
+};
+
+std::vector<Gang> g_gangs;
+std::vector<Turf> g_turfs;
+
+const Gang* gangById(const std::string& gid) {
+    for (const Gang& g : g_gangs)
+        if (g.id == gid) return &g;
+    return nullptr;
+}
+std::string ownerName(const std::string& gid) {
+    if (gid == kPlayerId) return g_cfg.playerGang;
+    const Gang* g = gangById(gid);
+    return g ? g->name : gid;
+}
+std::string ownerStyle(const std::string& gid) {
+    if (gid == kPlayerId) return g_cfg.playerStyle;
+    const Gang* g = gangById(gid);
+    return g ? g->style : "blip_style_area";
+}
+
+std::vector<std::string> splitTrim(const std::string& v, char sep) {
+    std::vector<std::string> out;
+    for (const std::string& x : split(v, sep))
+        if (!trim(x).empty()) out.push_back(trim(x));
+    return out;
+}
+
+void loadProfile(Gang& g) {
+    CreateDirectoryW((g_dataDir + L"\\gangs").c_str(), nullptr);
+    const std::wstring ini = g_dataDir + L"\\gangs\\" + widen(g.id) + L".ini";
+    for (const DefaultProfile& d : kDefaultProfiles)
+        if (g.id == d.id) writeIfMissing(ini, d.text);
+    const std::string pers = iniString(ini, L"gang", L"personality", "aggressive");
+    for (int i = 0; i < 5; ++i)
+        if (pers == kPersonalityNames[i]) g.personality = Personality(i);
+    g.bio = iniString(ini, L"gang", L"bio", "");
+    g.boss.name = iniString(ini, L"boss", L"name", "");
+    g.bossNick = iniString(ini, L"boss", L"nickname", "");
+    g.boss.model = iniString(ini, L"boss", L"model", g.models.front().c_str());
+    for (int i = 1; i <= 6; ++i) {
+        const auto f = splitTrim(iniString(ini, L"lieutenants", (L"l" + std::to_wstring(i)).c_str(), ""), ',');
+        if (f.empty()) continue;
+        g.lieutenants.push_back({f[0], f.size() > 1 ? f[1] : g.models.front()});
+    }
+    g.names = splitTrim(iniString(ini, L"names", L"names", ""), ',');
+    g.linesStart = splitTrim(iniString(ini, L"lines", L"war_start", ""), '|');
+    g.linesWon = splitTrim(iniString(ini, L"lines", L"war_won", ""), '|');
+    g.linesLost = splitTrim(iniString(ini, L"lines", L"war_lost", ""), '|');
+}
+
+// "Tidewater (Low Tide Boys)", or the gang's name when it has no boss
+std::string bossTag(const Gang& g) {
+    if (g.boss.name.empty()) return g.name;
+    return (g.bossNick.empty() ? g.boss.name : g.bossNick) + " (" + g.name + ")";
+}
+
+std::string replaceAll(std::string s, const std::string& from, const std::string& to) {
+    for (size_t i = s.find(from); i != std::string::npos; i = s.find(from, i + to.size())) s.replace(i, from.size(), to);
+    return s;
+}
+std::string fill(std::string line, const std::string& turf) {
+    return replaceAll(replaceAll(line, "{turf}", turf), "{you}", g_cfg.playerGang);
+}
+
+// A random line from the boss, as a notification
+void bossSays(const Gang& g, const std::vector<std::string>& lines, const std::string& turf) {
+    if (lines.empty()) return;
+    notifyf("%s: \"%s\"", bossTag(g).c_str(), fill(lines[size_t(irand(int(lines.size())))], turf).c_str());
+}
+
+void loadGangs() {
+    const std::wstring path = g_dataDir + L"\\gangs.txt";
+    writeIfMissing(path, kDefaultGangs);
+    g_gangs.clear();
+    for (const std::string& l : readLines(path)) {
+        const auto f = split(l, '|');
+        if (f.size() < 5) {
+            logf("gangs.txt: skipped \"%s\" (needs 5 or 6 fields)", l.c_str());
+            continue;
+        }
+        Gang g;
+        g.id = f[0], g.name = f[1], g.style = f[2];
+        for (const std::string& m : split(f[3], ','))
+            if (!m.empty()) g.models.push_back(m);
+        for (const std::string& w : split(f[4], ','))
+            if (!w.empty()) g.weapons.push_back(uint32_t(strtoul(w.c_str(), nullptr, 0)));
+        if (f.size() > 5) g.defenders = std::clamp(atoi(f[5].c_str()), 1, 60);
+        if (g.models.empty()) {
+            logf("gangs.txt: gang %s has no models, skipped", g.id.c_str());
+            continue;
+        }
+        loadProfile(g);
+        logf("gang %s \"%s\": %zu models, %zu weapons, %d defenders, %s, %s, boss %s, %zu lieutenants", g.id.c_str(),
+             g.name.c_str(), g.models.size(), g.weapons.size(), g.defenders, g.style.c_str(),
+             kPersonalityNames[int(g.personality)], g.boss.name.c_str(), g.lieutenants.size());
+        g_gangs.push_back(g);
+    }
+}
+
+void loadTurfs() {
+    const std::wstring path = g_dataDir + L"\\turfs.txt";
+    writeIfMissing(path, kDefaultTurfs);
+    g_turfs.clear();
+    const std::wstring save = g_dataDir + L"\\save.ini";
+    for (const std::string& l : readLines(path)) {
+        const auto f = split(l, '|');
+        float x = 0, y = 0;
+        if (f.size() < 4 || sscanf(f[1].c_str(), "%f , %f", &x, &y) != 2) {
+            logf("turfs.txt: skipped \"%s\"", l.c_str());
+            continue;
+        }
+        Turf t;
+        t.name = f[0];
+        t.center = vec(x, y, 10.f);
+        t.radius = std::clamp(float(atof(f[2].c_str())), 15.f, 2000.f);
+        t.firstOwner = f[3];
+        t.owner = iniString(save, L"owners", widen(t.name).c_str(), t.firstOwner.c_str());
+        if (t.owner != kPlayerId && !gangById(t.owner)) logf("turf %s: unknown owner %s", t.name.c_str(), t.owner.c_str());
+        g_turfs.push_back(t);
+    }
+    logf("%zu turfs loaded", g_turfs.size());
+}
+
+void saveOwner(const Turf& t) {
+    WritePrivateProfileStringW(L"owners", widen(t.name).c_str(), widen(t.owner).c_str(), (g_dataDir + L"\\save.ini").c_str());
+}
+
+void showTurf(Turf& t) {
+    removeBlip(t.areaBlip);
+    removeBlip(t.dotBlip);
+    const std::string style = ownerStyle(t.owner);
+    t.areaBlip = addAreaBlip(t.center, t.radius, style);
+    t.dotBlip = addDotBlip(t.center, style, 0.9f);
+}
+
+void showAllTurfs() {
+    for (Turf& t : g_turfs) showTurf(t);
+    logf("turfs on the map: %zu", g_turfs.size());
+}
+
+void hideAllTurfs() {
+    for (Turf& t : g_turfs) removeBlip(t.areaBlip), removeBlip(t.dotBlip);
+}
+
+int turfAt(const Vector3& p) {
+    int best = -1;
+    float bestGap = 1e9f;
+    for (int i = 0; i < int(g_turfs.size()); ++i) {
+        const float d = dist2d(p, g_turfs[size_t(i)].center);
+        if (d <= g_turfs[size_t(i)].radius && d < bestGap) best = i, bestGap = d;
+    }
+    return best;
+}
+
+int playerTurfCount() {
+    int n = 0;
+    for (const Turf& t : g_turfs) n += t.owner == kPlayerId;
+    return n;
+}
+
+// ---- Worker jobs (code that waits runs on the worker fiber) ------------------------------------------------------
+std::deque<std::function<void()>> g_jobs;
+void post(std::function<void()> job) { g_jobs.push_back(std::move(job)); }
+
+// ---- Gang viewer --------------------------------------------------------------------------------------------------
+Ped g_viewerPed;
+int g_viewerIndex = -1;
+bool g_viewerBusy = false;
+std::string g_viewerNote;
+
+void viewerShow(int index) {
+    if (g_viewerBusy) return;
+    g_viewerBusy = true;
+    g_viewerIndex = (index % kGangModelCount + kGangModelCount) % kGangModelCount;
+    const std::string model = kGangModels[g_viewerIndex];
+    post([model] {
+        if (g_viewerPed.valid()) deleteEntity(g_viewerPed), g_viewerPed = Entity{};
+        const Ped p = me();
+        const Vector3 at = coords(p);
+        const float h = heading(p);
+        Vector3 pos = vec(at.x - std::sin(h) * 4.f, at.y + std::cos(h) * 4.f, at.z);
+        float gz;
+        if (groundZ(pos.x, pos.y, at.z + 5.f, &gz) && std::fabs(gz - at.z) < 5.f) pos.z = gz;
+        Ped made;
+        if (makePed(model, pos, h + 3.14159265f, &made)) {
+            vh::invoke<void>(id::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, made, TRUE);  // stands still, doesn't flee
+            g_viewerPed = made;
+            g_viewerNote = "";
+            logf("viewer: %s", model.c_str());
+        } else {
+            g_viewerNote = " (not spawned)";
+        }
+        g_viewerBusy = false;
+    });
+}
+
+void viewerRemove() {
+    post([] {
+        if (g_viewerPed.valid()) deleteEntity(g_viewerPed);
+        g_viewerPed = Entity{};
+        g_viewerIndex = -1;
+    });
+}
+
+// ---- Crew data (the logic is after the war code) ------------------------------------------------------------------
+struct CrewMember {
+    Ped ped;
+    std::string model;
+    int blip = 0;
+    int slot = 0;
+    uint64_t deadAt = 0, nextTask = 0, refollowAt = 0;
+    Ped target;               // the defender it fights, during a war
+    bool following = false;   // a follow task is running
+    int pace = 0;
+    bool riding = false;      // seated in the player's vehicle
+};
+std::vector<CrewMember> g_crew;
+int g_crewPending = 0;  // recruits queued on the worker, not made yet
+
+int crewAlive() {
+    int n = 0;
+    for (const CrewMember& c : g_crew) n += c.deadAt == 0;
+    return n;
+}
+
+// ---- Economy ------------------------------------------------------------------------------------------------------
+// Cash (the gang's bank, the mod's own), street cred (spent on unlocks) and lifetime cred (never spent: your rank).
+// Numbers come from TurfWar\economy.ini (design/DESIGN.md explains them). State is kept in save.ini [gang].
+const char* kDefaultEconomy =
+    "; Vice Wars economy. design/DESIGN.md in the source explains the numbers. Restart the game after a change.\n"
+    "[start]\n"
+    "cash=1500\n"
+    "[ranks]\n"
+    "; name, lifetime street cred needed, crew size\n"
+    "rank0=Nobody, 0, 2\n"
+    "rank1=Hustler, 25, 3\n"
+    "rank2=Corner Crew, 70, 3\n"
+    "rank3=Street Gang, 160, 4\n"
+    "rank4=Set, 350, 5\n"
+    "rank5=Outfit, 700, 5\n"
+    "rank6=Syndicate, 1300, 6\n"
+    "rank7=Crime Family, 2300, 7\n"
+    "rank8=Established Power, 4000, 7\n"
+    "[rookie]\n"
+    "; recruit price and wage in $ per real minute\n"
+    "cost=300\n"
+    "wage=2\n"
+    "[rewards]\n"
+    "war_cred=20\n"
+    "war_cred_per_defender=2\n"
+    "; extra cred for your first wars, so the start moves fast\n"
+    "first_wars_bonus=30, 25, 20, 15, 12, 10, 8, 5\n"
+    "kill_cred=1\n"
+    "loot_per_defender=100\n"
+    "[turfs]\n"
+    "; $ per real minute per turf you hold; the stash keeps at most this many minutes of it until you collect\n"
+    "income=15\n"
+    "stash_minutes=40\n";
+
+struct Rank {
+    std::string name;
+    int cred = 0, crew = 2;
+};
+
+struct Economy {
+    std::vector<Rank> ranks;
+    int startCash = 500, rookieCost = 300, rookieWage = 2;
+    int warCred = 20, warCredPerDefender = 2, killCred = 1, lootPerDefender = 100;
+    std::vector<int> firstWarsBonus;
+    float turfIncome = 15.f, stashMinutes = 40.f;
+} g_eco;
+
+struct Bank {
+    double cash = 0;
+    int cred = 0, lifetime = 0, wars = 0;
+    bool dirty = false;
+} g_bank;
+
+int iniInt(const std::wstring& ini, const wchar_t* sec, const wchar_t* key, int def) {
+    return int(GetPrivateProfileIntW(sec, key, def, ini.c_str()));
+}
+
+void loadEconomy() {
+    const std::wstring ini = g_dataDir + L"\\economy.ini";
+    writeIfMissing(ini, kDefaultEconomy);
+    g_eco = Economy{};
+    for (int i = 0; i < 12; ++i) {
+        const std::string v = iniString(ini, L"ranks", (L"rank" + std::to_wstring(i)).c_str(), "");
+        const auto f = split(v, ',');
+        if (v.empty() || f.size() < 3) break;
+        g_eco.ranks.push_back({f[0], atoi(f[1].c_str()), std::clamp(atoi(f[2].c_str()), 1, 7)});
+    }
+    if (g_eco.ranks.empty()) g_eco.ranks.push_back({"Nobody", 0, 2});
+    g_eco.startCash = iniInt(ini, L"start", L"cash", 1500);
+    g_eco.rookieCost = iniInt(ini, L"rookie", L"cost", 300);
+    g_eco.rookieWage = iniInt(ini, L"rookie", L"wage", 2);
+    g_eco.warCred = iniInt(ini, L"rewards", L"war_cred", 20);
+    for (const std::string& v : split(iniString(ini, L"rewards", L"first_wars_bonus", ""), ','))
+        if (!v.empty()) g_eco.firstWarsBonus.push_back(atoi(v.c_str()));
+    g_eco.warCredPerDefender = iniInt(ini, L"rewards", L"war_cred_per_defender", 2);
+    g_eco.killCred = iniInt(ini, L"rewards", L"kill_cred", 1);
+    g_eco.lootPerDefender = iniInt(ini, L"rewards", L"loot_per_defender", 100);
+    g_eco.turfIncome = float(iniInt(ini, L"turfs", L"income", 15));
+    g_eco.stashMinutes = float(iniInt(ini, L"turfs", L"stash_minutes", 40));
+    logf("economy: %zu ranks, rookie $%d + $%d/min, turf $%.0f/min (stash %.0f min)", g_eco.ranks.size(),
+         g_eco.rookieCost, g_eco.rookieWage, g_eco.turfIncome, g_eco.stashMinutes);
+}
+
+void loadBank() {
+    const std::wstring save = g_dataDir + L"\\save.ini";
+    const bool fresh = GetPrivateProfileIntW(L"gang", L"started", 0, save.c_str()) == 0;
+    g_bank.cash = fresh ? g_eco.startCash : atof(iniString(save, L"gang", L"cash", "0").c_str());
+    g_bank.cred = iniInt(save, L"gang", L"cred", 0);
+    g_bank.lifetime = iniInt(save, L"gang", L"lifetime_cred", 0);
+    g_bank.wars = iniInt(save, L"gang", L"wars_won", 0);
+    g_bank.dirty = fresh;
+    for (Turf& t : g_turfs)
+        if (t.owner == kPlayerId) t.stash = float(atof(iniString(save, L"stash", widen(t.name).c_str(), "0").c_str()));
+    logf("bank: $%.0f, cred %d (lifetime %d)%s", g_bank.cash, g_bank.cred, g_bank.lifetime, fresh ? ", new game" : "");
+}
+
+void saveBank() {
+    if (!g_bank.dirty) return;
+    g_bank.dirty = false;
+    const std::wstring save = g_dataDir + L"\\save.ini";
+    WritePrivateProfileStringW(L"gang", L"started", L"1", save.c_str());
+    WritePrivateProfileStringW(L"gang", L"cash", std::to_wstring(int64_t(g_bank.cash)).c_str(), save.c_str());
+    WritePrivateProfileStringW(L"gang", L"cred", std::to_wstring(g_bank.cred).c_str(), save.c_str());
+    WritePrivateProfileStringW(L"gang", L"wars_won", std::to_wstring(g_bank.wars).c_str(), save.c_str());
+    WritePrivateProfileStringW(L"gang", L"lifetime_cred", std::to_wstring(g_bank.lifetime).c_str(), save.c_str());
+    for (const Turf& t : g_turfs)
+        if (t.owner == kPlayerId)
+            WritePrivateProfileStringW(L"stash", widen(t.name).c_str(), std::to_wstring(int(t.stash)).c_str(), save.c_str());
+}
+
+int rankIndex() {
+    int r = 0;
+    for (int i = 0; i < int(g_eco.ranks.size()); ++i)
+        if (g_bank.lifetime >= g_eco.ranks[size_t(i)].cred) r = i;
+    return r;
+}
+const Rank& rank() { return g_eco.ranks[size_t(rankIndex())]; }
+int crewLimit() { return std::min(rank().crew, g_cfg.crewMax); }
+
+std::string money(double v) {
+    char b[32];
+    snprintf(b, sizeof(b), "%lld", (long long)std::llround(v));
+    std::string s = b, out;
+    const bool neg = !s.empty() && s[0] == '-';
+    if (neg) s = s.substr(1);
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (i && (s.size() - i) % 3 == 0) out += ',';
+        out += s[i];
+    }
+    return (neg ? "-$" : "$") + out;
+}
+
+void addCash(double v, const char* why) {
+    g_bank.cash += v;
+    g_bank.dirty = true;
+    if (std::fabs(v) >= 1) logf("cash %+.0f (%s) -> %.0f", v, why, g_bank.cash);
+}
+
+void addCred(int v, const char* why) {
+    if (v <= 0) return;
+    const int before = rankIndex();
+    g_bank.cred += v;
+    g_bank.lifetime += v;
+    g_bank.dirty = true;
+    logf("cred +%d (%s) -> %d, lifetime %d", v, why, g_bank.cred, g_bank.lifetime);
+    const int after = rankIndex();
+    if (after > before)
+        notifyf("Rank up: %s! Your crew can now be %d strong.", g_eco.ranks[size_t(after)].name.c_str(),
+                g_eco.ranks[size_t(after)].crew);
+}
+
+int wagesPerMinute() { return crewAlive() * g_eco.rookieWage; }
+
+void dismissWeakest();  // crew code, later in the file
+
+// Called every tick with the time since the last one. Income piles up in each of your turfs' stash; wages are paid
+// from the bank every minute.
+double g_wageClock = 0, g_lastWarning = -1e9, g_clock = 0;
+void economyTick(double seconds, int here) {
+    g_clock += seconds;
+    const float perSecond = g_eco.turfIncome / 60.f;
+    for (Turf& t : g_turfs)
+        if (t.owner == kPlayerId)
+            t.stash = std::min(t.stash + perSecond * float(seconds), g_eco.turfIncome * g_eco.stashMinutes);
+    if (here >= 0) {  // collect: stand in one of your turfs
+        Turf& t = g_turfs[size_t(here)];
+        if (t.owner == kPlayerId && t.stash >= 1.f) {
+            const float got = std::floor(t.stash);
+            t.stash -= got;
+            addCash(got, "turf stash");
+            if (got >= 25.f) notifyf("+%s collected from %s", money(got).c_str(), t.name.c_str());
+        }
+    }
+    g_wageClock += seconds;
+    if (g_wageClock >= 60.0) {
+        g_wageClock -= 60.0;
+        const int wages = wagesPerMinute();
+        if (wages > 0) {
+            addCash(-wages, "wages");
+            if (g_bank.cash < 0) {
+                g_bank.cash = 0;
+                notifyf("You couldn't pay your crew: one of them walked out.");
+                dismissWeakest();
+            } else if (g_bank.cash < wages * 10.0 && g_clock - g_lastWarning > 300.0) {
+                g_lastWarning = g_clock;
+                notifyf("Money's running out: %s left, wages %s a minute. Collect from your turfs.",
+                        money(g_bank.cash).c_str(), money(wages).c_str());
+            }
+        }
+    }
+}
+
+// ---- Turf war -----------------------------------------------------------------------------------------------------
+struct Defender {
+    Ped ped;
+    int blip = 0;
+    std::string name;  // lieutenants have one
+    bool down = false, recycle = false;
+    Vector3 lastPos{};
+    uint64_t farSince = 0, stillSince = 0;
+    uint64_t downAt = 0, nextTask = 0;
+};
+
+struct War {
+    bool on = false;
+    int turf = -1;
+    std::string gang;
+    int toSpawn = 0, total = 0, killed = 0;
+    Personality mood = Personality::Aggressive;  // the gang's personality, or this war's pick for an unpredictable one
+    int spawnMs = 1500, health = 0, accuracy = 0;  // 0: the game's default
+    bool lieutenantDown = false;
+    uint64_t nextSpawn = 0, outsideSince = 0, startedAt = 0;
+    bool spawning = false;
+    int savedMaxWanted = -1;
+    std::vector<Defender> defenders;
+} g_war;
+
+std::vector<std::pair<Ped, uint64_t>> g_bodies;  // dead defenders, deleted a while after the war
+
+int aliveDefenders() {
+    int n = 0;
+    for (const Defender& d : g_war.defenders) n += !d.down;
+    return n;
+}
+
+// Combat attribute ids and the CombatMovement/Range/TargetLoss enums for this game build: Kerosene's table
+// (builds/b1794606036.h, MIT), verified in game there.
+namespace ca {
+constexpr int AlwaysFight = 7, AlwaysFlee = 8, CanBeOverwhelmed = 15, CanCharge = 16, CanChaseTargetOnFoot = 17,
+              DisableFleeFromCombat = 43, DisableReactToBuddyShot = 50, MaintainMinDistanceToTarget = 76,
+              SwitchToAdvanceIfCantFindCover = 96, FriendlyBlocking = 113;
+constexpr int MoveWillAdvance = 2, RangeMedium = 1, RangeFar = 2, NeverLoseTarget = 1;
+}  // namespace ca
+
+void setupDefender(const Ped& p, const Gang& g, bool lieutenant) {
+    // Come and get you: advance, charge, chase on foot, never give up on the target.
+    PED::SET_PED_COMBAT_MOVEMENT(p, ca::MoveWillAdvance);
+    PED::SET_PED_COMBAT_RANGE(p, ca::RangeMedium);
+    PED::SET_PED_TARGET_LOSS_RESPONSE(p, ca::NeverLoseTarget);
+    for (int f : {ca::CanCharge, ca::CanChaseTargetOnFoot, ca::SwitchToAdvanceIfCantFindCover})
+        PED::SET_PED_COMBAT_ATTRIBUTES(p, f, TRUE);
+    for (int f : {ca::AlwaysFlee, ca::MaintainMinDistanceToTarget, ca::CanBeOverwhelmed})
+        PED::SET_PED_COMBAT_ATTRIBUTES(p, f, FALSE);
+    const int health = lieutenant ? 500 : g_war.health, accuracy = lieutenant ? 60 : g_war.accuracy;
+    if (health > 0) {
+        ENTITY::SET_ENTITY_MAX_HEALTH(p, health);
+        ENTITY::SET_ENTITY_HEALTH(p, health, Entity{}, FALSE, FALSE);
+    }
+    if (accuracy > 0) PED::SET_PED_ACCURACY(p, accuracy);
+    if (!g.weapons.empty()) {
+        const uint32_t w = g.weapons[size_t(irand(int(g.weapons.size())))];
+        if (giveWeapon(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
+        else logf("weapon %08X refused", w);
+    }
+    vh::invoke<void>(id::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, p, TRUE);
+    vh::invoke<void>(id::SET_PED_KEEP_TASK, p, TRUE);
+    vh::invoke<void>(id::SET_PED_COMBAT_ATTRIBUTES, p, 7, TRUE);   // always fight (Leonida Undead)
+    vh::invoke<void>(id::SET_PED_COMBAT_ATTRIBUTES, p, 43, TRUE);  // never flee from combat (Leonida Undead)
+    vh::invoke<void>(id::SET_PED_COMBAT_ATTRIBUTES, p, 46, TRUE);  // always fights (Kerosene)
+    vh::invoke<void>(id::SET_PED_FLEE_ATTRIBUTES, p, 0, FALSE);
+    vh::invoke<void>(id::TASK_COMBAT_PED, p, me(), 0u, 0, 0, 0);
+}
+
+// A spot 22-45 m from the player, on the ground, not far outside the turf (turfs can be small: defenders may come
+// from just outside). Worker fiber.
+bool defenderSpot(const Turf& t, const Vector3& at, Vector3* out) {
+    for (int tries = 0; tries < 10; ++tries) {
+        const float a = frand(0.f, 6.2831853f), r = frand(22.f, 45.f);
+        Vector3 p = vec(at.x + std::cos(a) * r, at.y + std::sin(a) * r, at.z);
+        if (dist2d(p, t.center) > t.radius + 35.f) continue;
+        float gz;
+        if (!groundZ(p.x, p.y, at.z + 25.f, &gz) || std::fabs(gz - at.z) > 12.f) continue;
+        p.z = gz;
+        *out = p;
+        return true;
+    }
+    return false;
+}
+
+void spawnDefender() {
+    g_war.spawning = true;
+    post([] {
+        const Gang* g = gangById(g_war.gang);
+        if (!g_war.on || !g) { g_war.spawning = false; return; }
+        const Turf& t = g_turfs[size_t(g_war.turf)];
+        const Vector3 at = coords(me());
+        Vector3 pos;
+        if (!defenderSpot(t, at, &pos)) {
+            g_war.nextSpawn = now() + 1000;
+            g_war.spawning = false;
+            return;
+        }
+        // the last one in is a lieutenant, if the gang has any
+        const bool lieutenant = g_war.toSpawn == 1 && !g->lieutenants.empty();
+        const Person lt = lieutenant ? g->lieutenants[size_t(irand(int(g->lieutenants.size())))] : Person{};
+        const std::string model = lieutenant ? lt.model : g->models[size_t(irand(int(g->models.size())))];
+        Ped p;
+        if (g_war.on && makePed(model, pos, headingTo(pos, at), &p)) {
+            if (!g_war.on) {  // the war ended while the ped was being made
+                deleteEntity(p);
+                g_war.spawning = false;
+                return;
+            }
+            setupDefender(p, *g, lieutenant);
+            Defender d;
+            d.ped = p;
+            d.name = lt.name;
+            if (lieutenant) notifyf("%s's lieutenant %s shows up.", g->name.c_str(), lt.name.c_str());
+            d.blip = addPedBlip(p);
+            d.nextTask = now() + 2500;
+            g_war.defenders.push_back(d);
+            --g_war.toSpawn;
+            logf("defender %d/%d: %s at %.0f m", g_war.total - g_war.toSpawn, g_war.total, model.c_str(), dist2d(pos, at));
+        }
+        g_war.nextSpawn = now() + uint64_t(g_war.spawnMs);
+        g_war.spawning = false;
+    });
+}
+
+// Police during a war: none (cleared and kept away every tick); after it, some stars a few seconds later.
+uint64_t g_policeAt = 0;
+void holdPolice(bool on) {
+    const Ped p = me();
+    if (on) {
+        PLAYER::CLEAR_PLAYER_WANTED_LEVEL(p);
+        PLAYER::_SET_DISABLE_PLAYER_WANTED_LEVEL(p, TRUE);
+        PLAYER::SET_POLICE_IGNORE_PLAYER(p, TRUE);
+    } else {
+        PLAYER::_SET_DISABLE_PLAYER_WANTED_LEVEL(p, FALSE);
+        PLAYER::SET_POLICE_IGNORE_PLAYER(p, FALSE);
+    }
+}
+void policeTick() {
+    if (!g_policeAt || now() < g_policeAt) return;
+    g_policeAt = 0;
+    if (g_war.on || isDead(me())) return;
+    PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL(me(), g_cfg.policeAfter);
+    notifyf("Somebody called the cops about the shooting.");
+}
+
+void startWar(int turfIndex) {
+    Turf& t = g_turfs[size_t(turfIndex)];
+    const Gang* g = gangById(t.owner);
+    if (!g) return notifyf("Vice Wars: %s has no known gang", t.name.c_str());
+    g_war = War{};
+    g_war.on = true;
+    g_war.turf = turfIndex;
+    g_war.gang = g->id;
+    g_war.mood = g->personality == Personality::Unpredictable ? Personality(irand(4)) : g->personality;
+    int extra = 0;
+    switch (g_war.mood) {
+        case Personality::Aggressive: g_war.spawnMs = 900, g_war.accuracy = 45; break;    // fast and trigger-happy
+        case Personality::Territorial: extra = 3; break;                                   // everybody turns out
+        case Personality::Business: g_war.health = 300, g_war.accuracy = 50; break;        // fewer, better paid
+        case Personality::Expansive: extra = 1, g_war.spawnMs = 1200; break;
+        default: break;
+    }
+    g_war.total = g_war.toSpawn = g->defenders + extra;
+    g_war.startedAt = now();
+    g_war.nextSpawn = now() + 1500;
+    if (g_cfg.warNoPolice) {
+        g_war.savedMaxWanted = vh::invoke<int>(id::GET_MAX_WANTED_LEVEL);
+        vh::invoke<void>(id::SET_MAX_WANTED_LEVEL, 0);
+        holdPolice(true);
+        g_policeAt = 0;
+    }
+    notifyf("War for %s! %s sends %d soldiers.", t.name.c_str(), g->name.c_str(), g_war.total);
+    bossSays(*g, g->linesStart, t.name);
+    logf("=== war for %s against %s (%d defenders, %s, max wanted was %d) ===", t.name.c_str(), g->name.c_str(),
+         g_war.total, kPersonalityNames[int(g_war.mood)], g_war.savedMaxWanted);
+}
+
+void endWar(bool won, const char* why) {
+    if (!g_war.on) return;
+    Turf& t = g_turfs[size_t(g_war.turf)];
+    for (Defender& d : g_war.defenders) {
+        removeBlip(d.blip);
+        g_bodies.push_back({d.ped, now() + (d.down ? 15000 : 0)});  // the living go now, bodies in 15 s
+    }
+    if (g_war.savedMaxWanted >= 0) {
+        vh::invoke<void>(id::SET_MAX_WANTED_LEVEL, g_war.savedMaxWanted);
+        holdPolice(false);
+        if (g_cfg.policeAfter > 0 && !isDead(me())) g_policeAt = now() + 8000;
+    }
+    const std::string loser = ownerName(g_war.gang);
+    const Gang* lg = gangById(g_war.gang);
+    g_war.on = false;
+    if (won) {
+        t.owner = kPlayerId;
+        t.stash = 0.f;
+        saveOwner(t);
+        showTurf(t);
+        const int bonus = g_bank.wars < int(g_eco.firstWarsBonus.size()) ? g_eco.firstWarsBonus[size_t(g_bank.wars)] : 0;
+        ++g_bank.wars;
+        const int cred = g_eco.warCred + g_eco.warCredPerDefender * g_war.total + bonus;
+        const double loot = double(g_eco.lootPerDefender) * g_war.total;
+        addCash(loot, "war loot");
+        notifyf("%s is yours from %s! +%d cred, +%s loot. Turfs held: %d/%zu", t.name.c_str(), loser.c_str(), cred,
+                money(loot).c_str(), playerTurfCount(), g_turfs.size());
+        addCred(cred, "war won");
+        if (lg) bossSays(*lg, lg->linesWon, t.name);
+    } else {
+        notifyf("War for %s lost: %s", t.name.c_str(), why);
+        if (lg && strcmp(why, "you gave up") != 0) bossSays(*lg, lg->linesLost, t.name);
+    }
+    logf("=== war for %s %s (%s), %d of %d killed, %.0f s ===", t.name.c_str(), won ? "won" : "lost", why,
+         g_war.killed, g_war.total, double(now() - g_war.startedAt) / 1000.0);
+}
+
+void updateWar() {
+    const uint64_t t = now();
+    const Ped p = me();
+    if (!g_war.on) return;
+    const Turf& turf = g_turfs[size_t(g_war.turf)];
+    if (isDead(p)) return endWar(false, "you died");
+    if (g_cfg.warNoPolice) {  // the game can raise it again (a crime seen nearby): keep it at zero
+        static uint64_t nextHold = 0;
+        if (t >= nextHold) nextHold = t + 500, holdPolice(true);
+    }
+    const Vector3 at = coords(p);
+    if (dist2d(at, turf.center) > turf.radius + 25.f) {
+        if (!g_war.outsideSince) g_war.outsideSince = t;
+        if (float(t - g_war.outsideSince) / 1000.f > g_cfg.leaveSeconds) return endWar(false, "you left the turf");
+    } else {
+        g_war.outsideSince = 0;
+    }
+    for (Defender& d : g_war.defenders) {
+        if (d.down) continue;
+        if (!exists(d.ped) || isDead(d.ped)) {
+            d.down = true;
+            d.downAt = t;
+            ++g_war.killed;
+            addCred(g_eco.killCred, "kill");
+            if (!d.name.empty()) {
+                g_war.lieutenantDown = true;
+                notifyf("Lieutenant %s is down!", d.name.c_str());
+                addCred(10, "lieutenant");
+            }
+            removeBlip(d.blip);
+            continue;
+        }
+        // Stuck or lost: a defender that stays far away (70 m+) for 20 s, or doesn't move for 25 s while 30 m+
+        // away, is taken away and comes back near you.
+        {
+            const Vector3 pos = coords(d.ped);
+            const float away = dist2d(pos, at);
+            if (away > 70.f) { if (!d.farSince) d.farSince = t; } else d.farSince = 0;
+            if (dist2d(pos, d.lastPos) > 2.f || away < 30.f) d.lastPos = pos, d.stillSince = t;
+            if (!d.stillSince) d.stillSince = t;
+            if ((d.farSince && t - d.farSince > 20000) || t - d.stillSince > 25000) {
+                logf("defender recycled (%.0f m away, %s)", away, d.farSince ? "far" : "stuck");
+                d.recycle = true;
+                continue;
+            }
+        }
+        if (t >= d.nextTask) {
+            d.nextTask = t + 2500;
+            // The nearest of you and your crew. Defenders ignore events, so they only fight who they are told to.
+            const Vector3 dp = coords(d.ped);
+            Ped target = p;
+            float best = dist2d(dp, at);
+            for (const CrewMember& c : g_crew) {
+                if (c.deadAt || !exists(c.ped)) continue;
+                const float cd = dist2d(dp, coords(c.ped));
+                if (cd + 5.f < best) best = cd, target = c.ped;  // you stay the target unless a recruit is clearly closer
+            }
+            if (!vh::invoke<bool>(id::IS_PED_IN_COMBAT, d.ped, target)) vh::invoke<void>(id::TASK_COMBAT_PED, d.ped, target, 0u, 0, 0, 0);
+        }
+    }
+    for (size_t i = g_war.defenders.size(); i-- > 0;) {
+        Defender& d = g_war.defenders[i];
+        if (!d.recycle) continue;
+        removeBlip(d.blip);
+        deleteEntity(d.ped);
+        g_war.defenders.erase(g_war.defenders.begin() + long(i));
+        ++g_war.toSpawn;  // comes back near you
+    }
+    if (g_war.toSpawn > 0 && !g_war.spawning && aliveDefenders() < g_cfg.maxAlive && t >= g_war.nextSpawn) spawnDefender();
+    if (g_war.toSpawn <= 0 && !g_war.spawning && aliveDefenders() == 0) endWar(true, "all defenders down");
+}
+
+void clearBodies(bool all) {
+    const uint64_t t = now();
+    for (size_t i = 0; i < g_bodies.size();) {
+        if (all || t >= g_bodies[i].second) {
+            deleteEntity(g_bodies[i].first);
+            g_bodies.erase(g_bodies.begin() + long(i));
+        } else {
+            ++i;
+        }
+    }
+}
+
+
+// ---- Crew ---------------------------------------------------------------------------------------------------------
+// Recruits on your side, after Kerosene's bodyguards (MIT): your relationship group (and home group, as the game
+// puts peds back in their own), no damage from your group, no law role, members of your ped group. Re-applied every
+// couple of seconds, as game scripts reset peds. They follow you in formation, ride along in your vehicle's free
+// seats, and in a turf war each one fights the defender nearest to it.
+const float kCrewSlots[7][2] = {{-1.4f, -1.2f}, {1.4f, -1.2f}, {-2.4f, -2.6f}, {2.4f, -2.6f}, {0.f, -3.0f}, {-3.4f, -0.2f}, {3.4f, -0.2f}};
+
+void saveCrewCount() {
+    WritePrivateProfileStringW(L"crew", L"count", std::to_wstring(crewAlive() + g_crewPending).c_str(),
+                               (g_dataDir + L"\\save.ini").c_str());
+}
+
+// A recruit ignores what happens around it (you aiming at it, a stray shot, a gunfight nearby) and does only what we
+// tell it; it holds fire while you are in its line, and never flees.
+void hardenCrew(const Ped& p) {
+    PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
+    PED::SET_PED_KEEP_TASK(p, TRUE);
+    PED::SET_PED_COMBAT_RANGE(p, ca::RangeFar);
+    PED::SET_PED_TARGET_LOSS_RESPONSE(p, ca::NeverLoseTarget);
+    for (int f : {ca::AlwaysFight, ca::DisableFleeFromCombat, ca::DisableReactToBuddyShot, ca::FriendlyBlocking})
+        PED::SET_PED_COMBAT_ATTRIBUTES(p, f, TRUE);
+    for (int f : {ca::AlwaysFlee, ca::CanBeOverwhelmed}) PED::SET_PED_COMBAT_ATTRIBUTES(p, f, FALSE);
+}
+
+void makeOurs(const Ped& p) {
+    const Ped m = me();
+    LAW::_SET_PED_LAW_BEHAVIOUR(p, 0);
+    const Hash side = PED::GET_PED_RELATIONSHIP_GROUP_HASH(m);
+    if (side) {
+        PED::SET_PED_RELATIONSHIP_GROUP_HASH(p, side);
+        PED::SET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH(p, side);
+        ENTITY::SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_GROUP(p, FALSE, side);
+    }
+    const Entity group = PED::GET_PED_GROUP_INDEX(m);
+    if (group.valid()) {
+        PED::SET_PED_AS_GROUP_MEMBER(p, group);
+        PED::SET_PED_CAN_TELEPORT_TO_GROUP_LEADER(p, group, FALSE);  // the game's catch-up pop looks like a respawn
+    }
+}
+
+int freeSlot() {
+    for (int s = 0; s < 7; ++s) {
+        bool used = false;
+        for (const CrewMember& c : g_crew) used = used || (c.deadAt == 0 && c.slot == s);
+        if (!used) return s;
+    }
+    return 0;
+}
+
+Vector3 slotPos(const Ped& m, int slot) {
+    const Vector3 at = coords(m);
+    const float h = heading(m), rx = kCrewSlots[slot][0], fy = kCrewSlots[slot][1];
+    // right = (cos h, sin h), forward = (-sin h, cos h)
+    Vector3 p = vec(at.x + std::cos(h) * rx - std::sin(h) * fy, at.y + std::sin(h) * rx + std::cos(h) * fy, at.z);
+    float gz;
+    if (groundZ(p.x, p.y, at.z + 3.f, &gz) && std::fabs(gz - at.z) < 4.f) p.z = gz;
+    return p;
+}
+
+void recruit(bool announce) {
+    if (crewAlive() + g_crewPending >= crewLimit()) {
+        if (announce) notifyf("Your crew is full (%d at %s)", crewLimit(), rank().name.c_str());
+        return;
+    }
+    if (announce) {  // a new recruit costs money; bringing back your crew after a restart doesn't
+        if (g_bank.cash < g_eco.rookieCost)
+            return notifyf("A rookie costs %s; you have %s", money(g_eco.rookieCost).c_str(), money(g_bank.cash).c_str());
+        addCash(-g_eco.rookieCost, "recruit");
+    }
+    ++g_crewPending;
+    saveCrewCount();
+    post([announce] {
+        const Ped m = me();
+        const int slot = freeSlot();
+        const std::string model = g_cfg.crewModels[size_t(irand(int(g_cfg.crewModels.size())))];
+        Vector3 pos = slotPos(m, slot);
+        pos.x += frand(-0.5f, 0.5f);
+        Ped p;
+        const bool made = makePed(model, pos, heading(m), &p);
+        --g_crewPending;
+        if (!made) {
+            saveCrewCount();
+            if (announce) notifyf("Couldn't recruit (TurfWar.log)");
+            return;
+        }
+        if (g_cfg.crewWeapon && giveWeapon(p, g_cfg.crewWeapon))
+            vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, g_cfg.crewWeapon, TRUE, 0, FALSE, FALSE, 0);
+        ENTITY::SET_ENTITY_MAX_HEALTH(p, 200);  // rookie
+        ENTITY::SET_ENTITY_HEALTH(p, 200, Entity{}, FALSE, FALSE);
+        PED::SET_PED_ACCURACY(p, 30);
+        hardenCrew(p);
+        PED::SET_PED_FLEE_ATTRIBUTES(p, 0, FALSE);
+        makeOurs(p);
+        CrewMember c;
+        c.ped = p;
+        c.model = model;
+        c.slot = slot;
+        c.blip = vh::invoke<int>(id::BLIP_ADD_FOR_COORDS, joaat("blip_style_companion"), coords(p));
+        if (blipOk(c.blip)) {
+            const int got = vh::invoke<int>(id::BLIP_SET_ATTACHED, c.blip, p, int(0x48C76438u), 0, TRUE);
+            if (got != 0 && got != -1) c.blip = got;
+            vh::invoke<void>(id::SET_BLIP_SPRITE, c.blip, joaat("blip_npc"), FALSE);
+            vh::invoke<uint64_t>(id::SET_BLIP_SCALE, c.blip, 0.7f);
+            track(c.blip);
+        } else {
+            c.blip = 0;
+        }
+        g_crew.push_back(c);
+        saveCrewCount();
+        logf("recruited %s (slot %d), crew %d", model.c_str(), slot, crewAlive());
+        if (announce) notifyf("A rookie joined %s (%d/%d)", g_cfg.playerGang.c_str(), crewAlive(), crewLimit());
+    });
+}
+
+void dismissWeakest() {
+    for (size_t i = g_crew.size(); i-- > 0;) {
+        CrewMember& c = g_crew[i];
+        if (c.deadAt) continue;
+        removeBlip(c.blip);
+        deleteEntity(c.ped);
+        g_crew.erase(g_crew.begin() + long(i));
+        saveCrewCount();
+        return;
+    }
+}
+
+void dismissCrew() {
+    for (CrewMember& c : g_crew) {
+        removeBlip(c.blip);
+        deleteEntity(c.ped);
+    }
+    g_crew.clear();
+    saveCrewCount();
+    notifyf("Crew dismissed");
+}
+
+// The defender nearest to POS that is still up, or none.
+Ped nearestDefender(const Vector3& pos) {
+    Ped best;
+    float bd = 1e9f;
+    for (const Defender& d : g_war.defenders) {
+        if (d.down || !exists(d.ped)) continue;
+        const float dd = dist2d(pos, coords(d.ped));
+        if (dd < bd) bd = dd, best = d.ped;
+    }
+    return best;
+}
+
+void updateCrew() {
+    const uint64_t t = now();
+    const Ped m = me();
+    if (isDead(m)) return;
+    const Vector3 here = coords(m);
+    const Vehicle veh = PED::IS_PED_IN_ANY_VEHICLE(m, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(m, FALSE) : Vehicle{};
+    const float speed = ENTITY::GET_ENTITY_SPEED(m);
+    bool changed = false;
+    for (size_t i = 0; i < g_crew.size();) {
+        CrewMember& c = g_crew[i];
+        if (!exists(c.ped)) {
+            removeBlip(c.blip);
+            g_crew.erase(g_crew.begin() + long(i));
+            changed = true;
+            continue;
+        }
+        if (c.deadAt == 0 && isDead(c.ped)) {
+            c.deadAt = t;
+            removeBlip(c.blip);
+            changed = true;
+            notifyf("A crew member is down (%d left)", crewAlive());
+        }
+        if (c.deadAt && t - c.deadAt > 15000) {
+            deleteEntity(c.ped);
+            g_crew.erase(g_crew.begin() + long(i));
+            continue;
+        }
+        ++i;
+    }
+    if (changed) saveCrewCount();
+
+    for (CrewMember& c : g_crew) {
+        if (c.deadAt || t < c.nextTask) continue;
+        c.nextTask = t + 500;
+        const Vector3 at = coords(c.ped);
+        const float gap = dist2d(at, here);
+
+        // Turned on you (you aimed at it, hit it, it caught a stray): drop that fight, forget you, back on your side.
+        if (vh::invoke<bool>(id::IS_PED_IN_COMBAT, c.ped, m)) {
+            TASK::CLEAR_PED_TASKS(c.ped, FALSE, FALSE);
+            PED::_REMOVE_TARGET(c.ped, m);
+            ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(c.ped);
+            makeOurs(c.ped);
+            hardenCrew(c.ped);
+            c.target = Entity{};
+            c.following = false;
+            logf("crew member turned on you: put back on your side");
+            continue;
+        }
+
+        // In a war: fight the nearest defender.
+        if (g_war.on && !veh.valid()) {
+            const Ped foe = nearestDefender(at);
+            if (foe.valid()) {
+                if (c.riding) TASK::TASK_LEAVE_ANY_VEHICLE(c.ped, 0, 0), c.riding = false;
+                if (foe != c.target || !vh::invoke<bool>(id::IS_PED_IN_COMBAT, c.ped, foe)) {
+                    c.target = foe;
+                    c.following = false;
+                    vh::invoke<void>(id::TASK_COMBAT_PED, c.ped, foe, 0u, 0, 0, 0);
+                }
+                continue;
+            }
+        }
+        c.target = Entity{};
+
+        // Ride along: a free seat in your vehicle.
+        if (veh.valid()) {
+            if (PED::GET_VEHICLE_PED_IS_USING(c.ped, FALSE) == veh) continue;
+            for (int seat = 0; seat < 8; ++seat)
+                if (VEHICLE::IS_VEHICLE_SEAT_FREE(veh, seat)) {
+                    PED::SET_PED_INTO_VEHICLE(c.ped, veh, seat);
+                    if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(veh, seat) == c.ped) {
+                        c.riding = true;
+                        c.following = false;
+                        break;
+                    }
+                }
+            continue;  // no seat: wait where it is, it catches up when you get out
+        }
+        if (c.riding) {
+            TASK::TASK_LEAVE_ANY_VEHICLE(c.ped, 0, 0);
+            c.riding = false;
+            c.following = false;
+            c.nextTask = t + 1500;
+            continue;
+        }
+
+        // Left far behind (you drove off without a free seat): back to you, out of sight behind you.
+        if (gap > 60.f) {
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(c.ped, slotPos(m, c.slot), FALSE, FALSE, FALSE, 0.f);
+            c.following = false;
+        }
+        // Follow: your pace, one step up when behind. Re-issued only when it changes, or it stutters.
+        int pace = speed < 2.2f ? 1 : speed < 5.f ? 2 : 3;
+        if (gap > 7.f) pace = std::min(3, pace + 1);
+        if (!c.following || pace != c.pace || (gap > 6.f && t >= c.refollowAt)) {
+            c.refollowAt = t + 3000;
+            const Vector3 off = vec(kCrewSlots[c.slot][0], kCrewSlots[c.slot][1], 0.f);
+            TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY(c.ped, m, off, float(pace), -1, 0.75f, TRUE, FALSE, FALSE, FALSE, FALSE);
+            c.following = true;
+            c.pace = pace;
+        }
+    }
+}
+
+uint64_t g_nextCrewSide = 0;
+void keepCrewOurs() {
+    if (now() < g_nextCrewSide) return;
+    g_nextCrewSide = now() + 2000;
+    for (const CrewMember& c : g_crew)
+        if (c.deadAt == 0 && exists(c.ped)) makeOurs(c.ped), PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(c.ped, TRUE);
+}
+
+// The crew you had: brought back a few seconds after the game is ready (a restart, a reload).
+void restoreCrew() {
+    const int n = std::clamp(int(GetPrivateProfileIntW(L"crew", L"count", 0, (g_dataDir + L"\\save.ini").c_str())), 0, crewLimit());
+    if (n > 0) logf("bringing back a crew of %d", n);
+    for (int i = 0; i < n; ++i) recruit(false);
+    if (n > 0) notifyf("Your crew is back (%d)", n);
+}
+
+// ---- Menu ---------------------------------------------------------------------------------------------------------
+// A menu row. A row without `run` is a section header (title only) or an info line (greyed, never selected).
+struct Item {
+    std::string label, value, desc;  // value: right-aligned; desc: shown under the menu while selected
+    std::function<void()> run;
+    bool header = false;
+};
+
+Item action(std::string label, std::string desc, std::function<void()> run, std::string value = "") {
+    Item i;
+    i.label = std::move(label), i.desc = std::move(desc), i.run = std::move(run), i.value = std::move(value);
+    return i;
+}
+Item info(std::string label, std::string value = "") {
+    Item i;
+    i.label = std::move(label), i.value = std::move(value);
+    return i;
+}
+Item header(std::string label) {
+    Item i;
+    i.label = std::move(label), i.header = true;
+    return i;
+}
+
+bool g_menuOpen = false;
+int g_sel = 0;
+volatile bool g_keyMenu = false, g_keyUp = false, g_keyDown = false, g_keyEnter = false, g_keyBack = false;
+
+void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
+    if (isUpNow) return;
+    if (int(key) == g_cfg.menuKey && !wasDownBefore) g_keyMenu = true;
+    if (!g_menuOpen) return;
+    if (key == VK_UP) g_keyUp = true;          // repeats allowed: hold to scroll
+    else if (key == VK_DOWN) g_keyDown = true;
+    else if (key == VK_RETURN && !wasDownBefore) g_keyEnter = true;
+    else if (key == VK_BACK && !wasDownBefore) g_keyBack = true;
+}
+
+void addTurfHere() {
+    const Vector3 at = coords(me());
+    const std::string owner = g_gangs.empty() ? kPlayerId : g_gangs[0].id;
+    Turf t;
+    t.name = "Turf " + std::to_string(g_turfs.size() + 1);
+    t.center = vec(at.x, at.y, 10.f);
+    t.radius = 50.f;
+    t.firstOwner = t.owner = owner;
+    if (FILE* f = _wfopen((g_dataDir + L"\\turfs.txt").c_str(), L"ab")) {
+        fprintf(f, "%s | %.0f, %.0f | %.0f | %s\n", t.name.c_str(), at.x, at.y, t.radius, owner.c_str());
+        fclose(f);
+    }
+    g_turfs.push_back(t);
+    showTurf(g_turfs.back());
+    notifyf("Added %s (%s) at %.0f, %.0f: rename it in turfs.txt", t.name.c_str(), ownerName(owner).c_str(), at.x, at.y);
+}
+
+void resetTurfs() {
+    for (Turf& t : g_turfs) t.owner = t.firstOwner, saveOwner(t), showTurf(t);
+    notifyf("All turfs are back with their first owners");
+}
+
+std::vector<Item> menuItems(int here) {
+    std::vector<Item> items;
+    items.push_back(header("TURF"));
+    if (g_war.on) {
+        const Turf& t = g_turfs[size_t(g_war.turf)];
+        items.push_back(info("War for " + t.name, std::to_string(g_war.total - g_war.killed) + " left"));
+        items.push_back(action("Give up this war", "Ends the war. The turf stays with " + ownerName(g_war.gang) + ".",
+                               [] { endWar(false, "you gave up"); }));
+    } else if (here >= 0 && g_turfs[size_t(here)].owner != kPlayerId) {
+        const Turf& t = g_turfs[size_t(here)];
+        const Gang* g = gangById(t.owner);
+        items.push_back(info(t.name, ownerName(t.owner)));
+        items.push_back(action("Take over " + t.name,
+                               "Start a war: " + std::to_string(g ? g->defenders : 0) + " soldiers of " +
+                                   ownerName(t.owner) + " come for you. Take them all down to win the turf.",
+                               [here] { startWar(here); }));
+    } else if (here >= 0) {
+        items.push_back(info(g_turfs[size_t(here)].name, "yours"));
+    } else {
+        items.push_back(info("Not in a turf", "find one on the map"));
+    }
+
+    items.push_back(header("CREW"));
+    char crewCount[48];
+    snprintf(crewCount, sizeof(crewCount), "%d/%d rookies", crewAlive(), crewLimit());
+    items.push_back(info(g_cfg.playerGang, crewCount));
+    items.push_back(action("Recruit a rookie",
+                           "A rookie with a .38 joins you: follows you, rides along, fights in your turf wars. Wage "
+                           "every minute from your bank.",
+                           [] { recruit(true); }, money(g_eco.rookieCost)));
+    if (!g_crew.empty())
+        items.push_back(action("Dismiss the crew", "Sends your whole crew away.", [] { dismissCrew(); }));
+
+    items.push_back(header("RIVALS"));
+    for (const Gang& g : g_gangs) {
+        int held = 0;
+        for (const Turf& t : g_turfs) held += t.owner == g.id;
+        std::string desc = std::string(kPersonalityNames[int(g.personality)]) + ". " + g.bio;
+        if (!g.boss.name.empty())
+            desc += " Boss: " + g.boss.name + (g.bossNick.empty() ? "" : " \"" + g.bossNick + "\"") + ".";
+        if (!g.lieutenants.empty()) {
+            desc += " Lieutenants:";
+            for (size_t i = 0; i < g.lieutenants.size(); ++i) desc += (i ? ", " : " ") + g.lieutenants[i].name;
+            desc += ".";
+        }
+        items.push_back(action(g.name, desc, [] {}, std::to_string(held) + " turfs"));
+    }
+
+    items.push_back(header("GANG VIEWER"));
+    const std::string shown = g_viewerIndex >= 0 ? std::to_string(g_viewerIndex + 1) + "/" + std::to_string(kGangModelCount) : "";
+    items.push_back(action("Next gang model", "Spawns the next of the game's gang models in front of you.",
+                           [] { viewerShow(g_viewerIndex + 1); }, shown));
+    items.push_back(action("Previous gang model", "Spawns the previous gang model.", [] { viewerShow(g_viewerIndex - 1); }));
+    if (g_viewerIndex >= 0)
+        items.push_back(info(std::string(kGangModels[g_viewerIndex]) + g_viewerNote));
+    items.push_back(action("Remove the model", "Deletes the ped the viewer spawned.", [] { viewerRemove(); }));
+
+    items.push_back(header("TURFS"));
+    items.push_back(action("Add turf here", "Adds a 50 m turf where you stand to turfs.txt. Rename it there.",
+                           [] { addTurfHere(); }));
+    items.push_back(action("Reset all turfs", "Every turf goes back to its first owner from turfs.txt.", [] { resetTurfs(); }));
+    return items;
+}
+
+bool selectable(const Item& i) { return bool(i.run); }
+
+// The game window's width / height (the overlay's 0..1 coordinates stretch with it), 16:9 if unknown.
+float windowAspect() {
+    RECT r{};
+    const HWND wnd = GetForegroundWindow();
+    if (wnd && GetClientRect(wnd, &r) && r.bottom > 0 && r.right > 0) return float(r.right) / float(r.bottom);
+    return 16.f / 9.f;
+}
+
+// Width / height of a PNG from its header, 4 if unreadable.
+float readPngAspect(const std::wstring& path) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return 4.f;
+    unsigned char h[24] = {};
+    const size_t n = fread(h, 1, sizeof(h), f);
+    fclose(f);
+    if (n < 24 || h[1] != 'P' || h[2] != 'N' || h[3] != 'G') return 4.f;
+    const uint32_t pw = (uint32_t(h[16]) << 24) | (uint32_t(h[17]) << 16) | (uint32_t(h[18]) << 8) | h[19];
+    const uint32_t ph = (uint32_t(h[20]) << 24) | (uint32_t(h[21]) << 16) | (uint32_t(h[22]) << 8) | h[23];
+    return pw && ph ? float(pw) / float(ph) : 4.f;
+}
+
+// drawText doesn't wrap: break at spaces into lines of at most `width` characters.
+std::vector<std::string> wrap(const std::string& text, size_t width) {
+    std::vector<std::string> lines;
+    std::string line;
+    for (const std::string& word : split(text, ' ')) {
+        if (!line.empty() && line.size() + 1 + word.size() > width) lines.push_back(line), line.clear();
+        line += (line.empty() ? "" : " ") + word;
+    }
+    if (!line.empty()) lines.push_back(line);
+    return lines;
+}
+
+void moveSel(const std::vector<Item>& items, int dir) {
+    const int n = int(items.size());
+    for (int step = 0; step < n; ++step) {
+        g_sel = (g_sel + dir + n) % n;
+        if (selectable(items[size_t(g_sel)])) return;
+    }
+}
+
+void runMenu(int here) {
+    if (g_keyMenu) {
+        g_keyMenu = false;
+        g_menuOpen = !g_menuOpen;
+        g_sel = -1;
+    }
+    if (!g_menuOpen) {
+        g_keyUp = g_keyDown = g_keyEnter = g_keyBack = false;
+        return;
+    }
+    for (int vk : {VK_UP, VK_DOWN, VK_RETURN, VK_BACK}) blockGameKey(vk);
+    std::vector<Item> items = menuItems(here);
+    if (g_sel < 0 || g_sel >= int(items.size()) || !selectable(items[size_t(g_sel)])) g_sel = -1, moveSel(items, 1);
+    if (g_keyUp) g_keyUp = false, moveSel(items, -1);
+    if (g_keyDown) g_keyDown = false, moveSel(items, 1);
+    if (g_keyBack) g_keyBack = false, g_menuOpen = false;
+    if (g_keyEnter && g_menuOpen) {
+        g_keyEnter = false;
+        const std::string picked = items[size_t(g_sel)].label;
+        items[size_t(g_sel)].run();
+        items = menuItems(here);
+        // Keep the cursor on the same row when the list changes around it.
+        for (int i = 0; i < int(items.size()); ++i)
+            if (items[size_t(i)].label == picked) g_sel = i;
+        if (!selectable(items[size_t(std::min(g_sel, int(items.size()) - 1))])) g_sel = -1, moveSel(items, 1);
+    }
+    if (!g_menuOpen) return;
+
+    // Layout (fractions of the window). Colours 0xRRGGBBAA.
+    // Brand palette "Neon Sunset" (design/BRAND.md).
+    const uint32_t kGold = 0xFFC94AFF, kPink = 0xFF2E88FF, kAqua = 0x22E5D4FF, kBg = 0x0D0A1AEB, kRowSel = 0xFF2E8840,
+                   kGrey = 0x9B8DB8FF, kInk = 0x0D0A1AFF;
+    // The logo (TurfWar\logo.png) in the title band, if it loaded; else the title in text.
+    static int logo = -2;
+    static float logoAspect = 1.f;  // width / height in pixels
+    if (logo == -2) {
+        const std::wstring path = g_dataDir + L"\\logo.png";
+        char utf8[MAX_PATH * 3];
+        WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, utf8, sizeof(utf8), nullptr, nullptr);
+        logo = createTexture(utf8);
+        logoAspect = readPngAspect(path);
+        logf("menu logo %s: %s (aspect %.2f)", utf8, logo >= 0 ? "loaded" : "not found, text title", logoAspect);
+    }
+    const float x = 0.025f, y = 0.12f, w = 0.27f, row = 0.030f;
+    const float logoW = w - 0.030f, logoH = logo >= 0 ? logoW / logoAspect * windowAspect() : 0.f;
+    const float bandH = logo >= 0 ? logoH + 0.020f : 0.045f, headH = bandH + 0.034f;
+    float h = headH;
+    for (const Item& i : items) h += i.header ? row * 1.15f : row;
+    const std::string desc = g_sel >= 0 && g_sel < int(items.size()) ? items[size_t(g_sel)].desc : "";
+
+    // Header: title band and your gang's line.
+    drawRect(x, y, w, h + 0.045f, kBg);
+    if (logo >= 0) {  // logo on the night band, a sunset line under it
+        drawImage(logo, x + (w - logoW) / 2.f, y + 0.010f, logoW, logoH, 1.f);
+        constexpr int kStrips = 16;
+        for (int i = 0; i < kStrips; ++i) {
+            const float f = float(i) / float(kStrips - 1);
+            const uint32_t g = uint32_t(0x2E + (0x8C - 0x2E) * f), b = uint32_t(0x88 + (0x42 - 0x88) * f);
+            drawRect(x + w * float(i) / kStrips, y + bandH - 0.004f, w / kStrips + 0.0005f, 0.004f,
+                     (0xFFu << 24) | (g << 16) | (b << 8) | 0xFF);
+        }
+        drawText(kVersion, x + w - 0.008f, y + bandH - 0.022f, 0.013f, 0x9B8DB8FF, 2);
+    } else {
+    // Title band: a sunset from neon pink to orange, in strips (the overlay draws flat rectangles only).
+    constexpr int kStrips = 16;
+    for (int i = 0; i < kStrips; ++i) {
+        const float f = float(i) / float(kStrips - 1);
+        const uint32_t r = 0xFF, g = uint32_t(0x2E + (0x8C - 0x2E) * f), b = uint32_t(0x88 + (0x42 - 0x88) * f);
+        drawRect(x + w * float(i) / kStrips, y, w / kStrips + 0.0005f, 0.045f, (r << 24) | (g << 16) | (b << 8) | 0xFF);
+    }
+    drawText("VICE WARS", x + 0.012f, y + 0.009f, 0.028f, kInk, 0);
+    drawText(kVersion, x + w - 0.010f, y + 0.017f, 0.015f, 0x0D0A1AB0, 2);
+    }
+    char crew[128];
+    snprintf(crew, sizeof(crew), "%s  |  %s  |  %s  |  %d cred  |  %d/%zu turfs", g_cfg.playerGang.c_str(),
+             rank().name.c_str(), money(g_bank.cash).c_str(), g_bank.cred, playerTurfCount(), g_turfs.size());
+    drawText(crew, x + 0.012f, y + bandH + 0.008f, 0.017f, kGrey, 0);
+
+    float ry = y + headH;
+    for (size_t i = 0; i < items.size(); ++i) {
+        const Item& it = items[i];
+        if (it.header) {
+            drawText(it.label.c_str(), x + 0.012f, ry + 0.010f, 0.015f, kAqua, 0);
+            drawRect(x + 0.012f, ry + row * 1.15f - 0.003f, w - 0.024f, 0.0015f, 0x22E5D460);
+            ry += row * 1.15f;
+            continue;
+        }
+        const bool sel = int(i) == g_sel;
+        if (sel) {
+            drawRect(x + 0.006f, ry + 0.002f, w - 0.012f, row - 0.004f, kRowSel);
+            drawRect(x + 0.006f, ry + 0.002f, 0.003f, row - 0.004f, kPink);
+        }
+        const uint32_t col = selectable(it) ? 0xF5EFFFFF : kGrey;
+        drawText(it.label.c_str(), x + 0.018f, ry + 0.007f, 0.018f, col, 0);
+        if (!it.value.empty()) drawText(it.value.c_str(), x + w - 0.014f, ry + 0.007f, 0.016f, sel ? kGold : kGrey, 2);
+        ry += row;
+    }
+
+    // Footer: what the selected row does, and the keys.
+    const float fy = y + h + 0.045f + 0.006f;
+    if (!desc.empty()) {
+        const std::vector<std::string> lines = wrap(desc, 52);
+        const float lh = 0.021f;
+        drawRect(x, fy, w, 0.014f + lh * float(lines.size()), kBg);
+        drawRect(x, fy, 0.003f, 0.014f + lh * float(lines.size()), kPink);
+        for (size_t i = 0; i < lines.size(); ++i)
+            drawText(lines[i].c_str(), x + 0.012f, fy + 0.008f + lh * float(i), 0.0145f, 0xF5EFFFD0, 0);
+    }
+    drawText("Up/Down select   Enter choose   Backspace close", x + 0.012f, y + h + 0.014f, 0.014f, kGrey, 0);
+}
+
+// ---- HUD ----------------------------------------------------------------------------------------------------------
+void drawPanel(const char* title, const std::string& l1, const std::string& l2, uint32_t accent) {
+    const float x = 0.015f, y = 0.60f;  // below the menu
+    drawRect(x, y, 0.20f, 0.085f, 0x0D0A1AC8);
+    drawRect(x, y, 0.004f, 0.085f, accent);
+    drawText(title, x + 0.011f, y + 0.007f, 0.019f, 0x9B8DB8FF, 0);
+    drawText(l1.c_str(), x + 0.011f, y + 0.032f, 0.021f, 0xF5EFFFFF, 0);
+    drawText(l2.c_str(), x + 0.011f, y + 0.058f, 0.018f, 0xF5EFFFC0, 0);
+}
+
+void drawHud(int here) {
+    char a[160], b[160];
+    if (g_war.on) {
+        const Turf& t = g_turfs[size_t(g_war.turf)];
+        snprintf(a, sizeof(a), "%s vs %s", t.name.c_str(), ownerName(g_war.gang).c_str());
+        if (g_war.outsideSince) {
+            const float left = g_cfg.leaveSeconds - float(now() - g_war.outsideSince) / 1000.f;
+            snprintf(b, sizeof(b), "Back into the turf! %.0f s", std::max(0.f, left));
+        } else {
+            const Vector3 at = coords(me());
+            float best = 1e9f;
+            Vector3 closest{};
+            for (const Defender& d : g_war.defenders) {
+                if (d.down || !exists(d.ped)) continue;
+                const Vector3 dp = coords(d.ped);
+                if (dist2d(dp, at) < best) best = dist2d(dp, at), closest = dp;
+            }
+            if (best < 1e8f) {
+                static const char* dirs[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+                const float deg = std::atan2(closest.x - at.x, closest.y - at.y) * 57.29578f;  // 0 = north (+y), clockwise
+                const int k = int(std::lround((deg < 0 ? deg + 360.f : deg) / 45.f)) % 8;
+                snprintf(b, sizeof(b), "Enemies left: %d  |  nearest %.0f m %s", g_war.total - g_war.killed, best, dirs[k]);
+            } else {
+                snprintf(b, sizeof(b), "Enemies left: %d  (more coming)", g_war.total - g_war.killed);
+            }
+        }
+        drawPanel("VICE WARS", a, b, 0xFF4747FF);
+        return;
+    }
+    if (here < 0) return;
+    const Turf& t = g_turfs[size_t(here)];
+    const bool mine = t.owner == kPlayerId;
+    snprintf(a, sizeof(a), "%s: %s", t.name.c_str(), ownerName(t.owner).c_str());
+    if (mine) snprintf(b, sizeof(b), "Your turf (%d/%zu held)", playerTurfCount(), g_turfs.size());
+    else snprintf(b, sizeof(b), "Rival turf. Menu key: take it over");
+    drawPanel("TURF", a, b, mine ? 0x22E5D4FF : 0xFF8C42FF);
+}
+
+// ---- Fibers -------------------------------------------------------------------------------------------------------
+void mainFiber() {
+    bool ready = false;
+    uint64_t nextTick = 0;
+    for (;;) {
+        const Ped p = me();
+        if (!p.valid()) {
+            WAIT(250);
+            continue;
+        }
+        if (!ready) {
+            ready = true;
+            removeStaleBlips();
+            showAllTurfs();
+            restoreCrew();
+            saveBlipList();
+            char key[32];
+            snprintf(key, sizeof(key), g_cfg.menuKey == VK_F11 ? "F11" : "key %d", g_cfg.menuKey);
+            notifyf("Vice Wars %s: %zu turfs on the map. %s opens the menu.", kVersion, g_turfs.size(), key);
+        }
+        const int here = turfAt(coords(p));
+        if (now() >= nextTick) {
+            nextTick = now() + 250;
+            static uint64_t lastEco = now();
+            const uint64_t ecoNow = now();
+            economyTick(std::min(double(ecoNow - lastEco) / 1000.0, 1.0), here);  // a pause or a hitch counts as 1 s
+            lastEco = ecoNow;
+            updateWar();
+            policeTick();
+            updateCrew();
+            keepCrewOurs();
+            clearBodies(false);
+            saveBlipList();
+            static uint64_t nextSave = 0;
+            if (now() >= nextSave) nextSave = now() + 5000, saveBank();
+        }
+        if (!g_menuOpen) drawHud(here);  // the menu shows the same, and would overlap
+        runMenu(here);
+        WAIT(0);
+    }
+}
+
+void workerFiber() {
+    for (;;) {
+        if (!g_jobs.empty()) {
+            std::function<void()> job = std::move(g_jobs.front());
+            g_jobs.pop_front();
+            job();
+        }
+        WAIT(0);
+    }
+}
+
+}  // namespace
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(module);
+        wchar_t path[MAX_PATH];
+        GetModuleFileNameW(module, path, MAX_PATH);
+        g_dir = path;
+        g_dir.resize(g_dir.find_last_of(L"\\/"));
+        g_dataDir = g_dir + L"\\TurfWar";
+        CreateDirectoryW(g_dataDir.c_str(), nullptr);
+        g_log = _wfsopen((g_dir + L"\\TurfWar.log").c_str(), L"w", _SH_DENYNO);
+        logf("Vice Wars %s loaded from %ls (ViceHook %06X)", kVersion, g_dir.c_str(), getHookVersion());
+        selfTest();
+        loadConfig();
+        loadGangs();
+        loadTurfs();
+        loadEconomy();
+        loadBank();
+        scriptRegister(module, mainFiber);
+        scriptRegister(module, workerFiber);
+        keyboardHandlerRegister(onKey);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        // No natives here. Blips are removed by the next load (blips.tmp); spawned peds stay until the game cleans up.
+        keyboardHandlerUnregister(onKey);
+        scriptUnregister(module);
+        if (g_log) fclose(g_log);
+    }
+    return TRUE;
+}

@@ -1,0 +1,9 @@
+build/
+*.obj
+*.exp
+*.lib
+!third_party/vicehook-sdk/lib/ViceHook.lib
+*.log
+dist/
+__pycache__/
+*.pyc

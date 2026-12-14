@@ -1,0 +1,17 @@
+# Third-party material and credits
+
+- `third_party/vicehook-sdk/` is the SDK of ViceHook 0.9.1 (MIT, Ethan Aldrich,
+  https://github.com/0x000NULL/vicehook): `LICENSE-vicehook`.
+- `third_party/vicehook-sdk/inc/natives.h` is adapted by ViceHook from the GTA VI NativeDB of ScriptHook VI
+  (https://github.com/modpapi/scripthook-vi), CC BY 4.0: `LICENSE-nativedb`.
+- The map-circle blip natives and their arguments follow Leonida Undead (MIT, ssyst3mfr,
+  https://github.com/ssyst3mfr/leonida-undead).
+- Ped deletion, combat settings, blip styles, the crew's side-keeping and follow task, the combat attribute ids of this
+  game build (Kerosene's `builds/b1794606036.h`) and the wanted-level handling follow Kerosene (MIT, ACDevkit,
+  https://github.com/ACDevkit/Kerosene) and Leonida Undead.
+- The Vice Wars logo (`assets/logo.png`, `design/logo/`) is the project's own.
+- The default turf positions are district centres computed from "GTA VI Landmarks Data" (CC BY 4.0, gtadb.org and
+  contributors, https://map.gtadb.org), as reformatted in Kerosene's `data/locations.txt`.
+- The list of gang models and the model-key hash come from ViceHook (`menu/spawnlist.h`, `tools/spawnlist.py`).
+
+No game code or game data is included. GTA VI is a trademark of its owners; this project is not affiliated with them.
