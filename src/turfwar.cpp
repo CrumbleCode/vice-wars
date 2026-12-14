@@ -2043,7 +2043,6 @@ void drawTurfMap(float px, float py, float pw, float ph) {
 
 std::vector<std::string> wrap(const std::string& text, size_t width);
 int g_gangPage = -1;  // the rival whose page is open in the menu
-size_t g_memberIndex = 0;
 
 std::vector<Item> gangPageItems() {
     std::vector<Item> items;
@@ -2066,19 +2065,7 @@ std::vector<Item> gangPageItems() {
         else snprintf(dist, sizeof(dist), "%.1f km", d / 1000.f);
         items.push_back(info(t.name, dist));
     }
-    items.push_back(header("MEMBERS"));
-    if (!g.models.empty()) {
-        const size_t n = g.models.size();
-        items.push_back(action("Show a member", "Puts one of " + g.name + "'s people in front of you, facing you. Again: the next one.",
-                               [n] {
-                                   const Gang& gg = g_gangs[size_t(g_gangPage)];
-                                   viewerSpawn(gg.models[g_memberIndex % n]);
-                                   g_memberIndex = (g_memberIndex + 1) % n;
-                               },
-                               std::to_string(g_memberIndex % n + 1) + "/" + std::to_string(n)));
-        items.push_back(action("Send the member away", "Removes the one you're looking at.", [] { viewerRemove(); }));
-    }
-    items.push_back(action("Back", "Back to the menu.", [] { g_gangPage = -1; viewerRemove(); }));
+    items.push_back(action("Back", "Back to the menu.", [] { g_gangPage = -1; }));
     return items;
 }
 
@@ -2159,7 +2146,7 @@ std::vector<Item> menuItems(int here) {
             desc += ".";
         }
         const int index = int(&g - g_gangs.data());
-        items.push_back(action(g.name, desc + " Enter: their page.", [index] { g_gangPage = index, g_memberIndex = 0; },
+        items.push_back(action(g.name, desc + " Enter: their page.", [index] { g_gangPage = index; },
                                std::to_string(held) + " turfs"));
     }
 
@@ -2239,7 +2226,7 @@ void runMenu(int here) {
     if (g_keyDown) g_keyDown = false, moveSel(items, 1);
     if (g_keyBack) {  // on a gang's page: back to the menu
         g_keyBack = false;
-        if (g_gangPage >= 0) g_gangPage = -1, g_sel = -1, viewerRemove();
+        if (g_gangPage >= 0) g_gangPage = -1, g_sel = -1;
         else g_menuOpen = false;
     }
     if (g_keyEnter && g_menuOpen) {
