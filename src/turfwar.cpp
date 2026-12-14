@@ -21,6 +21,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <mutex>
 #include <random>
 #include <string>
 #include <vector>
@@ -110,13 +111,27 @@ void logf(const char* fmt, ...) {
     fflush(g_log);
 }
 
+// Our own messages, drawn by drawToasts() on the right of the screen: ViceHook's notification boxes have a fixed
+// size and long lines run out of them. Any fiber may add one.
+struct Toast {
+    std::string text;
+    uint64_t until = 0;
+};
+std::mutex g_toastLock;
+std::deque<Toast> g_toasts;
+
 void notifyf(const char* fmt, ...) {
-    char line[256];
+    char line[384];
     va_list args;
     va_start(args, fmt);
     vsnprintf(line, sizeof(line), fmt, args);
     va_end(args);
-    showNotification(line);
+    {
+        std::lock_guard<std::mutex> lock(g_toastLock);
+        const uint64_t at = GetTickCount64();
+        g_toasts.push_back({line, at + 5000 + 45 * strlen(line)});  // longer lines stay longer
+        while (g_toasts.size() > 4) g_toasts.pop_front();
+    }
     logf("notify: %s", line);
 }
 
@@ -1902,9 +1917,14 @@ void runMenu(int here) {
 }
 
 // ---- HUD ----------------------------------------------------------------------------------------------------------
+// Width of a line of overlay text: an estimate (the overlay has no measuring call), about 0.27 x the text height per
+// character on 16:9, a little generous.
+float textWidth(const std::string& s, float size) { return float(s.size()) * size * 0.28f * (16.f / 9.f) / windowAspect(); }
+
 void drawPanel(const char* title, const std::string& l1, const std::string& l2, uint32_t accent) {
     const float x = 0.015f, y = 0.60f;  // below the menu
-    drawRect(x, y, 0.20f, 0.085f, 0x0D0A1AC8);
+    const float w = std::max({0.20f, textWidth(l1, 0.021f) + 0.024f, textWidth(l2, 0.018f) + 0.024f});
+    drawRect(x, y, w, 0.085f, 0x0D0A1AC8);
     drawRect(x, y, 0.004f, 0.085f, accent);
     drawText(title, x + 0.011f, y + 0.007f, 0.019f, 0x9B8DB8FF, 0);
     drawText(l1.c_str(), x + 0.011f, y + 0.032f, 0.021f, 0xF5EFFFFF, 0);
@@ -1949,6 +1969,33 @@ void drawHud(int here) {
     drawPanel("TURF", a, b, mine ? 0x22E5D4FF : 0xFF8C42FF);
 }
 
+// Messages on the right, newest at the bottom; each box as tall as its wrapped text.
+void drawToasts() {
+    std::vector<std::string> shown;
+    {
+        std::lock_guard<std::mutex> lock(g_toastLock);
+        const uint64_t at = GetTickCount64();
+        while (!g_toasts.empty() && g_toasts.front().until <= at) g_toasts.pop_front();
+        for (const Toast& t : g_toasts) shown.push_back(t.text);
+    }
+    const float w = 0.25f, x = 1.f - 0.015f - w, size = 0.0165f, lh = 0.024f;
+    float y = 0.30f;
+    for (const std::string& text : shown) {
+        // A boss's line ("Boss (Gang): "...") gets its speaker on a line of its own, in gold.
+        std::string who, body = text;
+        const size_t q = text.find(": \"");
+        if (q != std::string::npos && q < 60) who = text.substr(0, q), body = text.substr(q + 2);
+        const std::vector<std::string> lines = wrap(body, 44);
+        const float h = 0.014f + lh * float(lines.size() + (who.empty() ? 0 : 1));
+        drawRect(x, y, w, h, 0x0D0A1AE0);
+        drawRect(x, y, 0.004f, h, who.empty() ? 0xFF2E88FF : 0xFFC94AFF);
+        float ty = y + 0.007f;
+        if (!who.empty()) drawText(who.c_str(), x + 0.012f, ty, size, 0xFFC94AFF, 0), ty += lh;
+        for (const std::string& l : lines) drawText(l.c_str(), x + 0.012f, ty, size, 0xF5EFFFFF, 0), ty += lh;
+        y += h + 0.008f;
+    }
+}
+
 // ---- Fibers -------------------------------------------------------------------------------------------------------
 void mainFiber() {
     bool ready = false;
@@ -1986,6 +2033,7 @@ void mainFiber() {
             if (now() >= nextSave) nextSave = now() + 5000, saveBank();
         }
         if (!g_menuOpen) drawHud(here);  // the menu shows the same, and would overlap
+        drawToasts();
         runMenu(here);
         WAIT(0);
     }
