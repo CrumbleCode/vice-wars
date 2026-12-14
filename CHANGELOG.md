@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (in development)
+## 0.4.0 (2026-12-14)
 
 - Your gang as a roster: everyone has a name, a tier (Rookie, Soldier, Enforcer, Hitter, Made Man), a trait, a level,
   kills and wars. Fighting gives experience; levels give health and aim; from level 5 you can promote.
@@ -11,6 +11,11 @@
 - Crew look: how your people dress, from ten styles.
 - Sentries on rival turfs, standing with every gang (at war: they shoot on sight), gang pages, the turf map.
 - Map: your turfs turquoise, rival turfs pink, no centre dots; defenders spawn ahead of you at street level.
+- Counter-attacks: rivals raid your turfs or do a drive-by, more often the worse your standing. Buy intel (lookouts,
+  an informant, a police scanner) to be warned 1-2 minutes ahead, with a red dot on the map. A turf under attack
+  earns nothing; defend it in person or let your guards fight it out. Early: drive-by attackers come on foot.
+- Your crew fights again in wars (it stays out of your ped group while fighting).
+- `TurfWar.ini` `[debug] test_attacks=1` adds "Test: an attack" to the menu.
 
 ## 0.3.0 (2026-12-14)
 

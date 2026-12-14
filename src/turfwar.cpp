@@ -31,7 +31,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.3.0";
+constexpr const char* kVersion = "0.4.0";
 
 // ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
 namespace id {
