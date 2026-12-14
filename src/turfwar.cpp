@@ -1140,16 +1140,31 @@ void setupDefender(const Ped& p, const Gang& g, bool lieutenant) {
     vh::invoke<void>(id::TASK_COMBAT_PED, p, me(), 0u, 0, 0, 0);
 }
 
-// A spot 22-45 m from the player, on the ground, not far outside the turf (turfs can be small: defenders may come
-// from just outside). Worker fiber.
+// Where you look, as a heading in radians (0 = north, like headingTo).
+float camHeading() { return CAM::GET_GAMEPLAY_CAM_ROT(2).z * 0.017453293f; }
+
+// Street level at x, y: the top surface there, within 3 m of refZ. A roof, a balcony or a bridge above is higher, so
+// it doesn't count (as Kerosene's bodyguards check).
+bool streetLevel(Vector3* p, float refZ) {
+    float gz;
+    if (!groundZ(p->x, p->y, refZ + 40.f, &gz) || std::fabs(gz - refZ) > 3.f) return false;
+    p->z = gz;
+    return true;
+}
+
+// A spot for a defender: 30-50 m away, at street level, not far outside the turf (turfs can be small: defenders may
+// come from just outside), and never behind you. First choice: ahead of you and out of sight (round a corner, behind a
+// building); then ahead of you; then anywhere to your sides. Worker fiber.
 bool defenderSpot(const Turf& t, const Vector3& at, Vector3* out) {
-    for (int tries = 0; tries < 10; ++tries) {
-        const float a = frand(0.f, 6.2831853f), r = frand(22.f, 45.f);
-        Vector3 p = vec(at.x + std::cos(a) * r, at.y + std::sin(a) * r, at.z);
+    const float look = camHeading();
+    for (int tries = 0; tries < 36; ++tries) {
+        const int phase = tries / 12;  // 0: ahead, unseen; 1: ahead; 2: ahead or to a side
+        const float spread = phase < 2 ? 1.2f : 1.75f;  // about 70 or 100 degrees either way
+        const float a = look + frand(-spread, spread), r = frand(30.f, 50.f);
+        Vector3 p = vec(at.x - std::sin(a) * r, at.y + std::cos(a) * r, at.z);
         if (dist2d(p, t.center) > t.radius + 35.f) continue;
-        float gz;
-        if (!groundZ(p.x, p.y, at.z + 25.f, &gz) || std::fabs(gz - at.z) > 12.f) continue;
-        p.z = gz;
+        if (!streetLevel(&p, at.z)) continue;
+        if (phase == 0 && CAM::IS_SPHERE_VISIBLE(vec(p.x, p.y, p.z + 1.f), 1.f)) continue;
         *out = p;
         return true;
     }
@@ -1217,6 +1232,20 @@ void policeTick() {
     notifyf("Somebody called the cops about the shooting.");
 }
 
+// Sentries: a few of the owner's soldiers hanging around a rival turf you come near. They leave you alone until you
+// start something (shoot at or near them, hit one, run one over); then the war for that turf starts and they fight in
+// it as its first defenders.
+std::vector<Ped> g_sentries;
+int g_sentryTurf = -1;
+bool g_sentrySpawning = false;
+uint64_t g_sentryNext = 0;
+
+void dropSentries() {
+    for (Ped& s : g_sentries) deleteEntity(s);
+    g_sentries.clear();
+    g_sentryTurf = -1;
+}
+
 void startWar(int turfIndex) {
     Turf& t = g_turfs[size_t(turfIndex)];
     const Gang* g = gangById(t.owner);
@@ -1235,6 +1264,28 @@ void startWar(int turfIndex) {
         default: break;
     }
     g_war.total = g_war.toSpawn = g->defenders + extra;
+    if (g_sentryTurf == turfIndex) {  // the sentries are its first defenders
+        for (const Ped& s : g_sentries) {
+            if (!exists(s)) continue;
+            Defender d;
+            d.ped = s;
+            --g_war.toSpawn;
+            if (isKilled(s)) {
+                d.down = true, d.downAt = now();
+                ++g_war.killed;
+                addCred(g_eco.killCred, "kill");
+            } else {
+                setupDefender(s, *g, false);
+                d.blip = addPedBlip(s);
+                d.nextTask = now() + 2500;
+            }
+            g_war.defenders.push_back(d);
+        }
+        g_sentries.clear();
+        g_sentryTurf = -1;
+    } else {
+        dropSentries();
+    }
     g_war.startedAt = now();
     g_war.nextSpawn = now() + 1500;
     if (g_cfg.warNoPolice) {
@@ -1356,6 +1407,72 @@ void updateWar() {
     }
     if (g_war.toSpawn > 0 && !g_war.spawning && aliveDefenders() < g_cfg.maxAlive && t >= g_war.nextSpawn) spawnDefender();
     if (g_war.toSpawn <= 0 && !g_war.spawning && aliveDefenders() == 0) endWar(true, "all defenders down");
+}
+
+void spawnSentries(int turfIndex) {
+    g_sentrySpawning = true;
+    g_sentryTurf = turfIndex;
+    post([turfIndex] {
+        const Turf& t = g_turfs[size_t(turfIndex)];
+        const Gang* g = gangById(t.owner);
+        const int want = g ? std::clamp(g->defenders / 4, 2, 4) : 0;
+        const float refZ = coords(me()).z;
+        for (int n = 0, tries = 0; g && n < want && tries < want * 10 && g_sentryTurf == turfIndex && !g_war.on; ++tries) {
+            const float a = frand(0.f, 6.2831853f), r = t.radius * frand(0.15f, 0.7f);
+            Vector3 pos = vec(t.center.x - std::sin(a) * r, t.center.y + std::cos(a) * r, refZ);
+            if (!streetLevel(&pos, refZ)) continue;
+            Ped s;
+            if (!makePed(g->models[size_t(irand(int(g->models.size())))], pos, frand(0.f, 6.2831853f), &s)) continue;
+            if (g_sentryTurf != turfIndex || g_war.on) {  // you left, or a war started meanwhile
+                deleteEntity(s);
+                break;
+            }
+            if (!g->weapons.empty()) giveWeapon(s, g->weapons[size_t(irand(int(g->weapons.size())))]);
+            vh::invoke<void>(id::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, s, TRUE);  // no fleeing from a car horn
+            vh::invoke<void>(id::SET_PED_KEEP_TASK, s, TRUE);
+            TASK::TASK_WANDER_IN_AREA(s, t.center, t.radius * 0.6f, 2.f, 8.f, FALSE);
+            g_sentries.push_back(s);
+            ++n;
+        }
+        logf("%zu sentries of %s in %s", g_sentries.size(), g ? g->name.c_str() : "?", t.name.c_str());
+        g_sentrySpawning = false;
+    });
+}
+
+void sentryTick() {
+    if (g_war.on || g_sentrySpawning) return;
+    const Ped p = me();
+    if (isDead(p)) return;
+    const Vector3 at = coords(p);
+    if (g_sentryTurf >= 0) {
+        const Turf& t = g_turfs[size_t(g_sentryTurf)];
+        if (t.owner == kPlayerId || dist2d(at, t.center) - t.radius > 150.f) return dropSentries();
+        // Trouble: one hit, down or knocked over near you, or you shooting close to one.
+        const bool shooting = PED::IS_PED_SHOOTING(p) != FALSE;
+        for (const Ped& s : g_sentries) {
+            if (!exists(s)) continue;
+            const float d = dist2d(coords(s), at);
+            const bool hurt = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(s, p, TRUE, FALSE) || isKilled(s);
+            if (hurt || (shooting && d < 40.f) || (d < 12.f && PED::IS_PED_RAGDOLL(s))) {
+                const Gang* g = gangById(t.owner);
+                notifyf("You started trouble on %s's turf.", g ? g->name.c_str() : "a rival");
+                logf("sentry triggered the war (%s)", hurt ? "hurt" : shooting ? "shots" : "knocked over");
+                return startWar(g_sentryTurf);
+            }
+        }
+        return;
+    }
+    if (now() < g_sentryNext) return;
+    g_sentryNext = now() + 3000;
+    int best = -1;
+    float bestGap = 60.f;  // within 60 m of a rival turf's edge
+    for (size_t i = 0; i < g_turfs.size(); ++i) {
+        const Turf& t = g_turfs[i];
+        if (t.owner == kPlayerId || !gangById(t.owner)) continue;
+        const float gap = dist2d(at, t.center) - t.radius;
+        if (gap < bestGap) bestGap = gap, best = int(i);
+    }
+    if (best >= 0) spawnSentries(best);
 }
 
 void clearBodies(bool all) {
@@ -1700,6 +1817,33 @@ void resetTurfs() {
     notifyf("All turfs are back with their first owners");
 }
 
+// Which of the game's styles draw a circle on the map, in what colour, under what name: 20 circles in 4 rows of 5,
+// from 120 m north of you, 70 m apart, west to east and north to south.
+const char* const kTestStyles[] = {
+    "blip_style_area", "blip_style_radius", "blip_style_search_area", "blip_style_wanted_area", "blip_style_mission_area",
+    "blip_style_objective_area", "blip_style_objective_minor", "blip_style_mission", "blip_style_neutral",
+    "blip_style_companion", "blip_style_safehouse", "blip_style_loot_objective", "blip_style_activity",
+    "blip_style_objective", "blip_style_store", "blip_style_investigation", "blip_style_enemy", "blip_style_friendly",
+    "blip_style_cop", "blip_style_dead"};
+std::vector<int> g_styleTest;
+
+void styleTest() {
+    if (!g_styleTest.empty()) {
+        for (int& b : g_styleTest) removeBlip(b);
+        g_styleTest.clear();
+        return notifyf("Map style test removed.");
+    }
+    const Vector3 at = coords(me());
+    for (int i = 0; i < 20; ++i) {
+        const int row = i / 5, col = i % 5;
+        const Vector3 c = vec(at.x + float(col - 2) * 70.f, at.y + 120.f + float(3 - row) * 70.f, at.z);
+        const int b = vh::invoke<int>(id::BLIP_ADD_FOR_RADIUS, joaat(kTestStyles[i]), c, 25.f, FALSE);
+        logf("style test row %d, circle %d: %s (%s)", row + 1, col + 1, kTestStyles[i], blipOk(b) ? "made" : "refused");
+        if (blipOk(b)) g_styleTest.push_back(track(b));
+    }
+    notifyf("Map style test: 4 rows of 5 circles north of you. Open the map, hover over them, take a screenshot.");
+}
+
 std::vector<Item> menuItems(int here) {
     std::vector<Item> items;
     items.push_back(header("TURF"));
@@ -1758,6 +1902,10 @@ std::vector<Item> menuItems(int here) {
     items.push_back(action("Remove the model", "Deletes the ped the viewer spawned.", [] { viewerRemove(); }));
 
     items.push_back(header("TURFS"));
+    items.push_back(action(g_styleTest.empty() ? "Map style test" : "Remove the map style test",
+                           "Puts 20 small circles north of you, one for each map style. Open the map and hover over "
+                           "them: the log lists which is which.",
+                           [] { styleTest(); }));
     items.push_back(action("Add turf here", "Adds a 50 m turf where you stand to turfs.txt. Rename it there.",
                            [] { addTurfHere(); }));
     items.push_back(action("Reset all turfs", "Every turf goes back to its first owner from turfs.txt.", [] { resetTurfs(); }));
@@ -2026,6 +2174,7 @@ void mainFiber() {
             economyTick(std::min(double(ecoNow - lastEco) / 1000.0, 1.0), here);  // a pause or a hitch counts as 1 s
             lastEco = ecoNow;
             updateWar();
+            sentryTick();
             policeTick();
             updateCrew();
             keepCrewOurs();
