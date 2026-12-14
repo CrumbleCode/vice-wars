@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 (in development)
+
+- Your gang as a roster: everyone has a name, a tier (Rookie, Soldier, Enforcer, Hitter, Made Man), a trait, a level,
+  kills and wars. Fighting gives experience; levels give health and aim; from level 5 you can promote.
+- Hire at the tier your rank unlocks. The armory sells weapons and vests per member; the standard kit (set with street
+  cred) is what every new hire gets and pays for.
+- Orders: come with me (paid), go home (reserve, unpaid), guard one of your turfs (unpaid, up to 3 a turf).
+- Down in a fight means hospital for a few minutes and a bill, not gone for good.
+- Crew look: how your people dress, from ten styles.
+- Sentries on rival turfs, standing with every gang (at war: they shoot on sight), gang pages, the turf map.
+- Map: your turfs turquoise, rival turfs pink, no centre dots; defenders spawn ahead of you at street level.
+
 ## 0.3.0 (2026-12-14)
 
 - Kills count when the game leaves a ped at a few health points without flagging it dead (they used to come back as

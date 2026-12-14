@@ -800,6 +800,7 @@ void post(std::function<void()> job) { g_jobs.push_back(std::move(job)); }
 // ---- Crew data (the logic is after the war code) ------------------------------------------------------------------
 struct CrewMember {
     Ped ped;
+    int rid = -1;  // its record in the roster
     std::string model;
     int blip = 0;
     int slot = 0;
@@ -989,9 +990,13 @@ void addCred(int v, const char* why) {
     }
 }
 
-int wagesPerMinute() { return crewAlive() * g_eco.rookieWage; }
+int crewWages();
+int wagesPerMinute() { return crewWages(); }
 
 void dismissWeakest();  // crew code, later in the file
+int crewWages();
+void creditKill(const Ped& victim);
+void rosterWarEnd(bool won, int killed);
 
 // Called every tick with the time since the last one. Income piles up in each of your turfs' stash; wages are paid
 // from the bank every minute.
@@ -1317,6 +1322,7 @@ void endWar(bool won, const char* why) {
         notifyf("War for %s lost: %s", t.name.c_str(), why);
         if (lg && strcmp(why, "you gave up") != 0) bossSays(*lg, lg->linesLost, t.name);
     }
+    rosterWarEnd(won, g_war.killed);
     logf("=== war for %s %s (%s), %d of %d killed, %.0f s ===", t.name.c_str(), won ? "won" : "lost", why,
          g_war.killed, g_war.total, double(now() - g_war.startedAt) / 1000.0);
 }
@@ -1345,6 +1351,7 @@ void updateWar() {
             d.downAt = t;
             ++g_war.killed;
             addCred(g_eco.killCred, "kill");
+            creditKill(d.ped);
             if (!d.name.empty()) {
                 g_war.lieutenantDown = true;
                 notifyf("Lieutenant %s is down!", d.name.c_str());
@@ -1489,9 +1496,217 @@ void clearBodies(bool all) {
 // seats, and in a turf war each one fights the defender nearest to it.
 const float kCrewSlots[7][2] = {{-1.4f, -1.2f}, {1.4f, -1.2f}, {-2.4f, -2.6f}, {2.4f, -2.6f}, {0.f, -3.0f}, {-3.4f, -0.2f}, {3.4f, -0.2f}};
 
-void saveCrewCount() {
-    WritePrivateProfileStringW(L"crew", L"count", std::to_wstring(crewAlive() + g_crewPending).c_str(),
-                               (g_dataDir + L"\\save.ini").c_str());
+// ---- Roster -------------------------------------------------------------------------------------------------------
+// Everyone in your gang, also those not with you: hired at a tier your rank unlocks, levelled up by fighting, kitted
+// out at the armory, and posted: following you (paid a wage), in reserve (home, unpaid) or guarding one of your turfs
+// (unpaid). Someone who goes down goes to hospital for a few minutes. Kept in TurfWar\crew.txt.
+struct Tier {
+    const char* name;
+    int rank, cost, wage, health, accuracy, weapon;  // weapon: index in kWeapons
+    const char* blurb;
+};
+const Tier kTiers[] = {
+    {"Rookie", 0, 300, 2, 200, 25, 1, "Fresh off the corner. Cheap, eager, not much of a shot."},
+    {"Soldier", 2, 900, 4, 300, 38, 3, "Has been in a few fights and walked away from them."},
+    {"Enforcer", 4, 2500, 7, 420, 50, 6, "Collects debts. Doesn't flinch when the shooting starts."},
+    {"Hitter", 5, 6000, 12, 560, 62, 5, "A professional. Takes the hard corners first."},
+    {"Made Man", 7, 15000, 20, 750, 72, 11, "Loyal to the end, and very hard to kill."},
+};
+constexpr int kTierCount = int(sizeof(kTiers) / sizeof(kTiers[0]));
+struct Gear {
+    const char* name;
+    uint32_t hash;
+    int rank, price;
+};
+const Gear kWeapons[] = {
+    {"Baseball Bat", 0x29E48687, 0, 50},
+    {"Scorpio Nipper .38", 0xA0F6D6A7, 0, 150},
+    {"Duke 1922 Pistol", 0x63701876, 0, 250},
+    {"Hawk & Little .38", 0xB0942FB7, 1, 300},
+    {"Klose K17", 0x5875B5DC, 1, 450},
+    {"Shrewsbury Hobo Shotgun", 0xF6A49C8C, 2, 1000},
+    {"Vom Feuer VF5 SMG", 0x9B877501, 2, 1200},
+    {"Schlamm DW-9 SMG", 0x42A2194A, 3, 1500},
+    {"Mason & Keen Shortstraw", 0xDD26FA33, 3, 1800},
+    {"Girardi Super400", 0xA4C51AAE, 4, 2200},
+    {"Kozlov KZ-59", 0x5DD5E66D, 4, 3500},
+    {"Duke 556 Assault Rifle", 0x298D4E30, 5, 5000},
+};
+constexpr int kWeaponCount = int(sizeof(kWeapons) / sizeof(kWeapons[0]));
+struct Vest {
+    const char* name;
+    int rank, price, health;  // this build has no armour native: a vest is extra health
+};
+const Vest kVests[] = {{"No vest", 0, 0, 0}, {"Light vest", 1, 400, 60}, {"Street plate", 3, 1200, 130}, {"Heavy plate", 5, 3000, 220}};
+constexpr int kVestCount = int(sizeof(kVests) / sizeof(kVests[0]));
+struct Trait {
+    const char* name;
+    const char* text;
+};
+enum { SteadyHands, Tough, Loyal, Hothead, Lucky, FastLearner, kTraitCount };
+const Trait kTraits[kTraitCount] = {{"Steady hands", "+10 aim"},
+                                    {"Tough", "+25% health"},
+                                    {"Loyal", "works for half the wage"},
+                                    {"Hothead", "charges in, +5 aim"},
+                                    {"Lucky", "out of hospital twice as fast"},
+                                    {"Fast learner", "+50% experience"}};
+struct Look {
+    const char* name;
+    std::vector<std::string> models;
+};
+const Look kLooks[] = {
+    {"Street", {"g_m_m_fap_00", "g_m_m_fap_01", "g_m_m_fap_02", "g_f_m_fap_02"}},
+    {"Corner boys", {"g_m_m_cashcity_00", "g_f_m_cashcity_00"}},
+    {"Bikers", {"g_m_m_kingfishers_00", "g_f_m_kingfishers_00"}},
+    {"Suits", {"g_m_m_italian_mafia_00", "g_m_m_italian_mafia_01", "g_m_m_italian_mafia_02"}},
+    {"Cartel", {"g_m_m_coa_cartel_00", "g_m_m_guardia_00", "g_f_m_guardia_00"}},
+    {"Security", {"g_m_m_penthouse_security_00", "g_m_m_penthouse_security_01"}},
+    {"Islanders", {"g_m_m_san4san_00", "g_f_m_san4san_00"}},
+    {"Mara", {"g_m_m_m7mara_00", "g_m_m_m7mara_01", "g_f_m_m7mara_00"}},
+    {"Koltan", {"g_m_m_koltandassoc_00", "g_f_m_koltandassoc_00"}},
+    {"Black Moth", {"g_m_m_polillanegra_00", "g_m_m_polillanegra_01", "g_f_m_polillanegra_00"}},
+};
+constexpr int kLookCount = int(sizeof(kLooks) / sizeof(kLooks[0]));
+const char* const kFirstNames[] = {"Dre", "Manny", "Tito", "Rico", "Junior", "Kev", "Ray", "Benny", "Nando", "Shay",
+                                   "Tasha", "Keisha", "Lupe", "Gio", "Moe", "Tre", "Yaya", "Zeke", "Dom", "Nico",
+                                   "Jojo", "Pete", "Luz", "Andre", "Carmen", "Ty", "Rocco", "Fern"};
+const char* const kNicknames[] = {"Smoke", "Dash", "Pooch", "Lefty", "Ghost", "Biscuit", "Tank", "Sly", "Ace",
+                                  "Static", "Hollywood", "Slim", "Bones", "Peanut", "Trigger", "Mouse", "Duke", "Cricket"};
+const char* const kLastNames[] = {"Alvarez", "Brooks", "Cruz", "Dixon", "Esposito", "Flores", "Grant", "Huerta",
+                                  "Jenkins", "Lopez", "Mendez", "Nash", "Ortiz", "Price", "Reyes", "Santos", "Tate",
+                                  "Vega", "Wade", "Young", "Pike", "Duval", "Marsh", "Coleman"};
+template <size_t N>
+const char* pick(const char* const (&list)[N]) { return list[irand(int(N))]; }
+
+struct Recruit {
+    int id = 0;
+    std::string name, model, post = "follow";  // post: follow, reserve, or the name of the turf it guards
+    int tier = 0, trait = 0, level = 1, xp = 0, kills = 0, wars = 0, weapon = 1, vest = 0;
+    int hospital = 0;  // seconds until it's back
+};
+std::vector<Recruit> g_roster;
+int g_nextRecruitId = 1;
+constexpr int kRosterMax = 16, kGuardsPerTurf = 3, kHospitalBill = 150;
+struct Kit {
+    int weapon = -1, vest = 0;  // what new hires get (-1: the tier's own weapon)
+} g_kit;
+int g_look = 0;  // how new hires dress
+
+Recruit* recruitById(int id) {
+    for (Recruit& r : g_roster)
+        if (r.id == id) return &r;
+    return nullptr;
+}
+int xpToNext(int level) { return 100 * level; }
+int memberHealth(const Recruit& r) {
+    float h = float(kTiers[r.tier].health) * (1.f + 0.06f * float(r.level - 1));
+    if (r.trait == Tough) h *= 1.25f;
+    return int(h) + kVests[r.vest].health;
+}
+int memberAccuracy(const Recruit& r) {
+    int a = kTiers[r.tier].accuracy + 2 * (r.level - 1);
+    if (r.trait == SteadyHands) a += 10;
+    if (r.trait == Hothead) a += 5;
+    return std::min(a, 95);
+}
+int memberWage(const Recruit& r) {
+    const int w = kTiers[r.tier].wage + r.level / 3;
+    return r.trait == Loyal ? (w + 1) / 2 : w;
+}
+std::string memberTitle(const Recruit& r) { return std::string(kTiers[r.tier].name) + " " + r.name; }
+int kitPrice() { return (g_kit.weapon >= 0 ? kWeapons[g_kit.weapon].price : 0) + kVests[g_kit.vest].price; }
+
+void saveRoster() {
+    if (FILE* f = _wfopen((g_dataDir + L"\\crew.txt").c_str(), L"w")) {
+        fprintf(f, "# Vice Wars crew: id | name | model | post | tier | trait | level | xp | kills | wars | weapon | vest | hospital s\n");
+        for (const Recruit& r : g_roster)
+            fprintf(f, "%d | %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %d | %d\n", r.id, r.name.c_str(),
+                    r.model.c_str(), r.post.c_str(), r.tier, r.trait, r.level, r.xp, r.kills, r.wars, r.weapon, r.vest,
+                    r.hospital);
+        fclose(f);
+    }
+    const std::wstring save = g_dataDir + L"\\save.ini";
+    WritePrivateProfileStringW(L"crew", L"kit_weapon", std::to_wstring(g_kit.weapon).c_str(), save.c_str());
+    WritePrivateProfileStringW(L"crew", L"kit_vest", std::to_wstring(g_kit.vest).c_str(), save.c_str());
+    WritePrivateProfileStringW(L"crew", L"look", std::to_wstring(g_look).c_str(), save.c_str());
+}
+void saveCrewCount() { saveRoster(); }
+
+std::string randomName() {
+    const std::string first = pick(kFirstNames), last = pick(kLastNames);
+    if (irand(3) == 0) return first + " \"" + pick(kNicknames) + "\" " + last;
+    return first + " " + last;
+}
+std::string lookModel(int look) {
+    const Look& l = kLooks[std::clamp(look, 0, kLookCount - 1)];
+    return l.models[size_t(irand(int(l.models.size())))];
+}
+
+Recruit newRecruit(int tier) {
+    Recruit r;
+    r.id = g_nextRecruitId++;
+    r.name = randomName();
+    r.model = lookModel(g_look);
+    r.tier = tier;
+    r.trait = irand(kTraitCount);
+    r.weapon = g_kit.weapon >= 0 ? g_kit.weapon : kTiers[tier].weapon;
+    r.vest = g_kit.vest;
+    return r;
+}
+
+void loadRoster() {
+    const std::wstring save = g_dataDir + L"\\save.ini";
+    g_kit.weapon = std::clamp(iniInt(save, L"crew", L"kit_weapon", -1), -1, kWeaponCount - 1);
+    g_kit.vest = std::clamp(iniInt(save, L"crew", L"kit_vest", 0), 0, kVestCount - 1);
+    g_look = std::clamp(iniInt(save, L"crew", L"look", 0), 0, kLookCount - 1);
+    g_roster.clear();
+    if (FILE* f = _wfopen((g_dataDir + L"\\crew.txt").c_str(), L"r")) {
+        char line[512];
+        while (fgets(line, sizeof(line), f)) {
+            if (line[0] == '#') continue;
+            const std::vector<std::string> v = splitTrim(line, '|');
+            if (v.size() < 13) continue;
+            Recruit r;
+            r.id = atoi(v[0].c_str()), r.name = v[1], r.model = v[2], r.post = v[3];
+            r.tier = std::clamp(atoi(v[4].c_str()), 0, kTierCount - 1);
+            r.trait = std::clamp(atoi(v[5].c_str()), 0, kTraitCount - 1);
+            r.level = std::clamp(atoi(v[6].c_str()), 1, 10), r.xp = atoi(v[7].c_str()), r.kills = atoi(v[8].c_str());
+            r.wars = atoi(v[9].c_str()), r.weapon = std::clamp(atoi(v[10].c_str()), 0, kWeaponCount - 1);
+            r.vest = std::clamp(atoi(v[11].c_str()), 0, kVestCount - 1), r.hospital = std::max(0, atoi(v[12].c_str()));
+            g_nextRecruitId = std::max(g_nextRecruitId, r.id + 1);
+            g_roster.push_back(r);
+        }
+        fclose(f);
+    } else {  // a save from before the roster: as many rookies as the crew count
+        const int n = std::clamp(int(GetPrivateProfileIntW(L"crew", L"count", 0, save.c_str())), 0, 7);
+        for (int i = 0; i < n; ++i) g_roster.push_back(newRecruit(0));
+        if (n) saveRoster();
+    }
+    logf("roster: %zu (kit %d/%d, look %s)", g_roster.size(), g_kit.weapon, g_kit.vest, kLooks[g_look].name);
+}
+
+int followersLive() {
+    int n = 0;
+    for (const CrewMember& c : g_crew) n += c.deadAt == 0 && c.rid >= 0;
+    return n;
+}
+int crewWages() {
+    int w = 0;
+    for (const CrewMember& c : g_crew)
+        if (c.deadAt == 0)
+            if (const Recruit* r = recruitById(c.rid)) w += memberWage(*r);
+    return w;
+}
+
+// Stats and gear on a live ped of this recruit.
+void applyRecruit(const Ped& p, const Recruit& r) {
+    const int hp = memberHealth(r);
+    ENTITY::SET_ENTITY_MAX_HEALTH(p, hp);
+    ENTITY::SET_ENTITY_HEALTH(p, hp, Entity{}, FALSE, FALSE);
+    PED::SET_PED_ACCURACY(p, memberAccuracy(r));
+    const uint32_t w = kWeapons[r.weapon].hash;
+    if (giveWeapon(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
+    if (r.trait == Hothead) PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::CanCharge, TRUE);
 }
 
 // A recruit ignores what happens around it (you aiming at it, a stray shot, a gunfight nearby) and does only what we
@@ -1541,42 +1756,46 @@ Vector3 slotPos(const Ped& m, int slot) {
     return p;
 }
 
-void recruit(bool announce) {
-    if (crewAlive() + g_crewPending >= crewLimit()) {
-        if (announce) notifyf("Your crew is full (%d at %s)", crewLimit(), rank().name.c_str());
-        return;
-    }
-    if (announce) {  // a new recruit costs money; bringing back your crew after a restart doesn't
-        if (g_bank.cash < g_eco.rookieCost)
-            return notifyf("A rookie costs %s; you have %s", money(g_eco.rookieCost).c_str(), money(g_bank.cash).c_str());
-        addCash(-g_eco.rookieCost, "recruit");
-    }
+// Brings a recruit into the world beside you, following. Worker fiber.
+std::vector<int> g_spawning;  // recruits being made
+bool isLive(int rid) {
+    for (const CrewMember& c : g_crew)
+        if (c.rid == rid && c.deadAt == 0) return true;
+    return std::find(g_spawning.begin(), g_spawning.end(), rid) != g_spawning.end();
+}
+void spawnFollower(int rid) {
+    if (isLive(rid)) return;
+    g_spawning.push_back(rid);
     ++g_crewPending;
-    saveCrewCount();
-    post([announce] {
+    post([rid] {
+        auto done = [rid] {
+            g_spawning.erase(std::remove(g_spawning.begin(), g_spawning.end(), rid), g_spawning.end());
+            --g_crewPending;
+        };
+        const Recruit* r = recruitById(rid);
+        if (!r) return done();
+        const std::string model = r->model;
         const Ped m = me();
         const int slot = freeSlot();
-        const std::string model = g_cfg.crewModels[size_t(irand(int(g_cfg.crewModels.size())))];
         Vector3 pos = slotPos(m, slot);
         pos.x += frand(-0.5f, 0.5f);
         Ped p;
-        const bool made = makePed(model, pos, heading(m), &p);
-        --g_crewPending;
-        if (!made) {
-            saveCrewCount();
-            if (announce) notifyf("Couldn't recruit (TurfWar.log)");
-            return;
+        if (!makePed(model, pos, heading(m), &p)) {
+            logf("couldn't bring %s (%s)", r->name.c_str(), model.c_str());
+            return done();
         }
-        if (g_cfg.crewWeapon && giveWeapon(p, g_cfg.crewWeapon))
-            vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, g_cfg.crewWeapon, TRUE, 0, FALSE, FALSE, 0);
-        ENTITY::SET_ENTITY_MAX_HEALTH(p, 200);  // rookie
-        ENTITY::SET_ENTITY_HEALTH(p, 200, Entity{}, FALSE, FALSE);
-        PED::SET_PED_ACCURACY(p, 30);
+        r = recruitById(rid);  // the roster may have changed meanwhile
+        if (!r || r->post != "follow" || r->hospital > 0) {
+            deleteEntity(p);
+            return done();
+        }
+        applyRecruit(p, *r);
         hardenCrew(p);
         PED::SET_PED_FLEE_ATTRIBUTES(p, 0, FALSE);
         makeOurs(p);
         CrewMember c;
         c.ped = p;
+        c.rid = rid;
         c.model = model;
         c.slot = slot;
         c.blip = vh::invoke<int>(id::BLIP_ADD_FOR_COORDS, joaat("blip_style_companion"), coords(p));
@@ -1590,32 +1809,279 @@ void recruit(bool announce) {
             c.blip = 0;
         }
         g_crew.push_back(c);
-        saveCrewCount();
-        logf("recruited %s (slot %d), crew %d", model.c_str(), slot, crewAlive());
-        if (announce) notifyf("A rookie joined %s (%d/%d)", g_cfg.playerGang.c_str(), crewAlive(), crewLimit());
+        logf("%s joins you (slot %d)", memberTitle(*r).c_str(), slot);
+        done();
     });
 }
 
-void dismissWeakest() {
-    for (size_t i = g_crew.size(); i-- > 0;) {
-        CrewMember& c = g_crew[i];
+// Takes a recruit's ped out of the world (it went to reserve, to guard a turf, or was kicked out).
+void unspawn(int rid) {
+    for (size_t i = g_crew.size(); i-- > 0;)
+        if (g_crew[i].rid == rid) {
+            removeBlip(g_crew[i].blip);
+            deleteEntity(g_crew[i].ped);
+            g_crew.erase(g_crew.begin() + long(i));
+        }
+}
+
+// Everyone posted to follow you who isn't in hospital comes along, up to your rank's crew size.
+void ensureFollowers() {
+    int room = crewLimit() - followersLive() - g_crewPending;
+    for (const Recruit& r : g_roster) {
+        if (room <= 0) break;
+        if (r.post != "follow" || r.hospital > 0 || isLive(r.id)) continue;
+        spawnFollower(r.id);
+        --room;
+    }
+}
+
+int followersPosted() {
+    int n = 0;
+    for (const Recruit& r : g_roster) n += r.post == "follow";
+    return n;
+}
+
+void hire(int tier) {
+    const Tier& t = kTiers[tier];
+    if (rankIndex() < t.rank) return notifyf("%s: unlocked at %s", t.name, g_eco.ranks[size_t(t.rank)].name.c_str());
+    if (int(g_roster.size()) >= kRosterMax) return notifyf("Your gang is full (%d). Kick someone out first.", kRosterMax);
+    const int price = t.cost + kitPrice();
+    if (g_bank.cash < price)
+        return notifyf("%s costs %s with the standard kit; you have %s", t.name, money(price).c_str(), money(g_bank.cash).c_str());
+    addCash(-price, "hire");
+    Recruit r = newRecruit(tier);
+    r.post = followersPosted() < crewLimit() ? "follow" : "reserve";
+    g_roster.push_back(r);
+    saveRoster();
+    notifyf("%s joined %s (%s, %s).", memberTitle(r).c_str(), g_cfg.playerGang.c_str(), kTraits[r.trait].name,
+            r.post == "follow" ? "with you" : "in reserve: you can't take more along");
+    ensureFollowers();
+}
+
+void setPost(int rid, const std::string& post) {
+    Recruit* r = recruitById(rid);
+    if (!r || r->post == post) return;
+    if (post == "follow" && followersPosted() >= crewLimit())
+        return notifyf("You can take %d along as %s. Send someone home first.", crewLimit(), rank().name.c_str());
+    if (post != "follow" && post != "reserve") {
+        int n = 0;
+        for (const Recruit& o : g_roster) n += o.post == post;
+        if (n >= kGuardsPerTurf) return notifyf("%s has %d guards already", post.c_str(), kGuardsPerTurf);
+    }
+    r->post = post;
+    unspawn(rid);
+    saveRoster();
+    if (post == "follow") ensureFollowers();
+    const std::string where = post == "follow" ? "with you" : post == "reserve" ? "goes home" : "guards " + post;
+    notifyf("%s %s.", r->name.c_str(), where.c_str());
+}
+
+void fire(int rid) {
+    const Recruit* r = recruitById(rid);
+    if (!r) return;
+    notifyf("%s is out of the gang.", r->name.c_str());
+    unspawn(rid);
+    g_roster.erase(std::remove_if(g_roster.begin(), g_roster.end(), [rid](const Recruit& x) { return x.id == rid; }),
+                   g_roster.end());
+    saveRoster();
+}
+
+// Experience, and a level up (better health and aim) on the live ped too.
+void addXp(Recruit& r, int xp) {
+    if (r.trait == FastLearner) xp = xp * 3 / 2;
+    r.xp += xp;
+    while (r.level < 10 && r.xp >= xpToNext(r.level)) {
+        r.xp -= xpToNext(r.level);
+        ++r.level;
+        notifyf("%s is now level %d.", r.name.c_str(), r.level);
+        for (const CrewMember& c : g_crew)
+            if (c.rid == r.id && c.deadAt == 0) applyRecruit(c.ped, r);
+    }
+}
+
+// A defender went down: the crew member who hit it gets the kill.
+void creditKill(const Ped& victim) {
+    for (const CrewMember& c : g_crew) {
+        if (c.deadAt || !exists(c.ped)) continue;
+        if (ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(victim, c.ped, TRUE, FALSE)) {
+            if (Recruit* r = recruitById(c.rid)) ++r->kills, addXp(*r, 12);
+            return;
+        }
+    }
+}
+
+// After a war, everyone who came along and is still standing gains experience.
+void rosterWarEnd(bool won, int killed) {
+    for (const CrewMember& c : g_crew) {
         if (c.deadAt) continue;
-        removeBlip(c.blip);
-        deleteEntity(c.ped);
-        g_crew.erase(g_crew.begin() + long(i));
-        saveCrewCount();
-        return;
+        if (Recruit* r = recruitById(c.rid)) ++r->wars, addXp(*r, (won ? 40 : 15) + killed * 2);
+    }
+    saveRoster();
+}
+
+void promote(int rid) {
+    Recruit* r = recruitById(rid);
+    if (!r || r->tier + 1 >= kTierCount) return;
+    const Tier& next = kTiers[r->tier + 1];
+    if (r->level < 5) return notifyf("%s needs level 5 to be promoted", r->name.c_str());
+    if (rankIndex() < next.rank) return notifyf("%s: unlocked at %s", next.name, g_eco.ranks[size_t(next.rank)].name.c_str());
+    const int price = next.cost / 2;
+    if (g_bank.cash < price) return notifyf("The promotion costs %s", money(price).c_str());
+    addCash(-price, "promotion");
+    ++r->tier;
+    r->level = 1, r->xp = 0;
+    for (const CrewMember& c : g_crew)
+        if (c.rid == rid && c.deadAt == 0) applyRecruit(c.ped, *r);
+    saveRoster();
+    notifyf("%s is promoted to %s.", r->name.c_str(), next.name);
+}
+
+// The armory: a weapon or a vest for one recruit, or (rid 0) the standard kit, which costs street cred to set.
+int kitCred(int rank) { return 5 + 5 * rank; }
+void buyWeapon(int rid, int w) {
+    const Gear& g = kWeapons[w];
+    if (rankIndex() < g.rank) return notifyf("%s: unlocked at %s", g.name, g_eco.ranks[size_t(g.rank)].name.c_str());
+    if (rid == 0) {
+        if (g_kit.weapon == w) return;
+        const int cred = kitCred(g.rank);
+        if (g_bank.cred < cred) return notifyf("Making it standard costs %d street cred; you have %d", cred, g_bank.cred);
+        g_bank.cred -= cred, g_bank.dirty = true;
+        g_kit.weapon = w;
+        saveRoster();
+        return notifyf("Standard kit: %s (-%d cred). Every hire pays %s more for it.", g.name, cred, money(g.price).c_str());
+    }
+    Recruit* r = recruitById(rid);
+    if (!r || r->weapon == w) return;
+    if (g_bank.cash < g.price) return notifyf("%s costs %s", g.name, money(g.price).c_str());
+    addCash(-g.price, "weapon");
+    r->weapon = w;
+    for (const CrewMember& c : g_crew)
+        if (c.rid == rid && c.deadAt == 0) applyRecruit(c.ped, *r);
+    saveRoster();
+    notifyf("%s now carries a %s.", r->name.c_str(), g.name);
+}
+void buyVest(int rid, int v) {
+    const Vest& g = kVests[v];
+    if (rankIndex() < g.rank) return notifyf("%s: unlocked at %s", g.name, g_eco.ranks[size_t(g.rank)].name.c_str());
+    if (rid == 0) {
+        if (g_kit.vest == v) return;
+        const int cred = kitCred(g.rank);
+        if (g_bank.cred < cred) return notifyf("Making it standard costs %d street cred; you have %d", cred, g_bank.cred);
+        g_bank.cred -= cred, g_bank.dirty = true;
+        g_kit.vest = v;
+        saveRoster();
+        return notifyf("Standard kit: %s (-%d cred).", g.name, cred);
+    }
+    Recruit* r = recruitById(rid);
+    if (!r || r->vest == v) return;
+    if (g_bank.cash < g.price) return notifyf("%s costs %s", g.name, money(g.price).c_str());
+    addCash(-g.price, "vest");
+    r->vest = v;
+    for (const CrewMember& c : g_crew)
+        if (c.rid == rid && c.deadAt == 0) applyRecruit(c.ped, *r);
+    saveRoster();
+    notifyf("%s wears a %s.", r->name.c_str(), g.name);
+}
+
+void newLook(int rid) {
+    Recruit* r = recruitById(rid);
+    if (!r) return;
+    r->model = lookModel(g_look);
+    saveRoster();
+    if (r->post == "follow") unspawn(rid), ensureFollowers();
+    notifyf("%s changes clothes.", r->name.c_str());
+}
+
+// Broke: the least valuable follower walks out.
+void dismissWeakest() {
+    int worst = -1, worstScore = 1 << 30;
+    for (const Recruit& r : g_roster) {
+        if (r.post != "follow") continue;
+        const int score = r.tier * 100 + r.level;
+        if (score < worstScore) worstScore = score, worst = r.id;
+    }
+    if (worst >= 0) fire(worst);
+}
+
+// Hospital countdown, guards at their turf while you're near, and the followers you should have. Once a second.
+struct Guard {
+    int rid;
+    Ped ped;
+    size_t turf;
+};
+std::vector<Guard> g_guards;
+void rosterTick() {
+    static uint64_t next = 0;
+    if (now() < next) return;
+    next = now() + 1000;
+    bool changed = false;
+    for (Recruit& r : g_roster)
+        if (r.hospital > 0 && --r.hospital == 0) notifyf("%s is out of hospital.", r.name.c_str()), changed = true;
+    if (changed) saveRoster();
+    if (isDead(me())) return;
+    ensureFollowers();
+    const Vector3 at = coords(me());
+    for (size_t i = g_guards.size(); i-- > 0;) {
+        Guard& gd = g_guards[i];
+        if (!gd.ped.valid()) continue;  // being made
+        Recruit* r = recruitById(gd.rid);
+        const Turf& t = g_turfs[gd.turf];
+        const bool down = exists(gd.ped) && isKilled(gd.ped);
+        if (down && r) {
+            r->hospital = r->trait == Lucky ? 150 : 300;
+            addCash(-kHospitalBill, "hospital");
+            notifyf("%s went down guarding %s: hospital, %s.", r->name.c_str(), t.name.c_str(), money(kHospitalBill).c_str());
+            saveRoster();
+        } else if (r && r->post == t.name && t.owner == kPlayerId && dist2d(at, t.center) < 260.f && exists(gd.ped)) {
+            continue;
+        }
+        if (exists(gd.ped) && !down) deleteEntity(gd.ped);
+        g_guards.erase(g_guards.begin() + long(i));
+    }
+    for (size_t ti = 0; ti < g_turfs.size(); ++ti) {
+        const Turf& t = g_turfs[ti];
+        if (t.owner != kPlayerId || dist2d(at, t.center) > 200.f) continue;
+        for (const Recruit& r : g_roster) {
+            if (r.post != t.name || r.hospital > 0) continue;
+            bool there = false;
+            for (const Guard& gd : g_guards) there = there || gd.rid == r.id;
+            if (there) continue;
+            g_guards.push_back({r.id, Ped{}, ti});
+            const int rid = r.id;
+            post([rid, ti] {
+                const Recruit* rr = recruitById(rid);
+                const Turf& tt = g_turfs[ti];
+                auto drop = [rid] {
+                    for (size_t k = 0; k < g_guards.size(); ++k)
+                        if (g_guards[k].rid == rid && !g_guards[k].ped.valid()) return void(g_guards.erase(g_guards.begin() + long(k)));
+                };
+                if (!rr) return drop();
+                const float a = frand(0.f, 6.2831853f), d = tt.radius * frand(0.1f, 0.5f);
+                Vector3 pos = vec(tt.center.x - std::sin(a) * d, tt.center.y + std::cos(a) * d, coords(me()).z);
+                if (!streetLevel(&pos, pos.z)) pos = vec(tt.center.x, tt.center.y, coords(me()).z);
+                Ped p;
+                if (!makePed(rr->model, pos, frand(0.f, 6.2831853f), &p)) return drop();
+                rr = recruitById(rid);
+                for (Guard& gd : g_guards)
+                    if (gd.rid == rid && !gd.ped.valid() && rr) {
+                        gd.ped = p;
+                        applyRecruit(p, *rr);
+                        hardenCrew(p);
+                        makeOurs(p);
+                        TASK::TASK_WANDER_IN_AREA(p, tt.center, tt.radius * 0.5f, 2.f, 10.f, FALSE);
+                        return;
+                    }
+                deleteEntity(p);  // no longer wanted
+            });
+        }
     }
 }
 
 void dismissCrew() {
-    for (CrewMember& c : g_crew) {
-        removeBlip(c.blip);
-        deleteEntity(c.ped);
-    }
-    g_crew.clear();
-    saveCrewCount();
-    notifyf("Crew dismissed");
+    for (Recruit& r : g_roster)
+        if (r.post == "follow") r.post = "reserve", unspawn(r.id);
+    saveRoster();
+    notifyf("Everyone with you went home (reserve).");
 }
 
 // The defender nearest to POS that is still up, or none.
@@ -1650,7 +2116,14 @@ void updateCrew() {
             c.deadAt = t;
             removeBlip(c.blip);
             changed = true;
-            notifyf("A crew member is down (%d left)", crewAlive());
+            if (Recruit* r = recruitById(c.rid)) {
+                r->hospital = r->trait == Lucky ? 150 : 300;
+                addCash(-kHospitalBill, "hospital");
+                notifyf("%s is down: hospital for %d min, %s. (%d with you)", r->name.c_str(), r->hospital / 60,
+                        money(kHospitalBill).c_str(), crewAlive());
+            } else {
+                notifyf("A crew member is down (%d left)", crewAlive());
+            }
         }
         if (c.deadAt && t - c.deadAt > 15000) {
             deleteEntity(c.ped);
@@ -1745,10 +2218,9 @@ void keepCrewOurs() {
 
 // The crew you had: brought back a few seconds after the game is ready (a restart, a reload).
 void restoreCrew() {
-    const int n = std::clamp(int(GetPrivateProfileIntW(L"crew", L"count", 0, (g_dataDir + L"\\save.ini").c_str())), 0, crewLimit());
-    if (n > 0) logf("bringing back a crew of %d", n);
-    for (int i = 0; i < n; ++i) recruit(false);
-    if (n > 0) notifyf("Your crew is back (%d)", n);
+    loadRoster();
+    ensureFollowers();
+    if (followersPosted() > 0) notifyf("Your crew is back (%d)", std::min(followersPosted(), crewLimit()));
 }
 
 // ---- Menu ---------------------------------------------------------------------------------------------------------
@@ -1977,6 +2449,128 @@ void drawTurfMap(float px, float py, float pw, float ph) {
 
 std::vector<std::string> wrap(const std::string& text, size_t width);
 int g_gangPage = -1;  // the rival whose page is open in the menu
+enum Page { PageMain, PageRoster, PageMember, PageHire, PageArmory, PageLook };
+int g_page = PageMain, g_memberId = 0, g_armoryFor = 0;  // g_armoryFor: a recruit's id, or 0 for the standard kit
+
+std::string postText(const Recruit& r) {
+    if (r.hospital > 0) {
+        char b[32];
+        snprintf(b, sizeof(b), "hospital %d:%02d", r.hospital / 60, r.hospital % 60);
+        return b;
+    }
+    return r.post == "follow" ? "with you" : r.post == "reserve" ? "home" : "guards " + r.post;
+}
+
+std::vector<Item> crewPageItems() {
+    std::vector<Item> items;
+    auto back = [](int to) { return action("Back", "Back.", [to] { g_page = to; }); };
+    if (g_page == PageRoster) {
+        items.push_back(header("ROSTER  " + std::to_string(g_roster.size()) + "/" + std::to_string(kRosterMax)));
+        if (g_roster.empty()) items.push_back(info("Nobody yet", "hire someone"));
+        for (const Recruit& r : g_roster) {
+            const int id = r.id;
+            items.push_back(action(r.name,
+                                   std::string(kTiers[r.tier].name) + ", level " + std::to_string(r.level) + ". " +
+                                       kTraits[r.trait].name + ": " + kTraits[r.trait].text + ". " + std::to_string(r.kills) +
+                                       " kills in " + std::to_string(r.wars) + " wars. " + kWeapons[r.weapon].name + ", " +
+                                       kVests[r.vest].name + ".",
+                                   [id] { g_memberId = id, g_page = PageMember; },
+                                   std::string(kTiers[r.tier].name) + " Lv " + std::to_string(r.level) + "  " + postText(r)));
+        }
+        items.push_back(back(PageMain));
+    } else if (g_page == PageMember) {
+        const Recruit* r = recruitById(g_memberId);
+        if (!r) {
+            g_page = PageRoster;
+            return crewPageItems();
+        }
+        const int id = r->id;
+        items.push_back(header(r->name));
+        items.push_back(info(kTiers[r->tier].name, "Lv " + std::to_string(r->level) + "  (" + std::to_string(r->xp) + "/" +
+                                                       std::to_string(xpToNext(r->level)) + " xp)"));
+        items.push_back(info(kTraits[r->trait].name, kTraits[r->trait].text));
+        items.push_back(info("Health / aim", std::to_string(memberHealth(*r)) + " / " + std::to_string(memberAccuracy(*r))));
+        items.push_back(info("Record", std::to_string(r->kills) + " kills, " + std::to_string(r->wars) + " wars"));
+        items.push_back(info("Gear", std::string(kWeapons[r->weapon].name) + ", " + kVests[r->vest].name));
+        items.push_back(info("Wage", money(memberWage(*r)) + " a minute when with you"));
+        items.push_back(info("Where", postText(*r)));
+        items.push_back(header("ORDERS"));
+        items.push_back(action("Come with me", "Follows you and fights with you. Paid a wage every minute.",
+                               [id] { setPost(id, "follow"); }));
+        items.push_back(action("Go home", "Waits at home, in reserve. No wage.", [id] { setPost(id, "reserve"); }));
+        for (const Turf& t : g_turfs) {
+            if (t.owner != kPlayerId) continue;
+            int n = 0;
+            for (const Recruit& o : g_roster) n += o.post == t.name;
+            const std::string name = t.name;
+            items.push_back(action("Guard " + t.name, "Stands guard there, no wage. Guards are around when you are near.",
+                                   [id, name] { setPost(id, name); }, std::to_string(n) + "/" + std::to_string(kGuardsPerTurf)));
+        }
+        items.push_back(header("GEAR"));
+        items.push_back(action("Armory", "Buy a weapon or a vest for " + r->name + ".",
+                               [id] { g_armoryFor = id, g_page = PageArmory; }));
+        if (r->tier + 1 < kTierCount) {
+            const Tier& next = kTiers[r->tier + 1];
+            items.push_back(action("Promote to " + std::string(next.name),
+                                   "From level 5, when your rank allows it. The level starts over, on better base stats.",
+                                   [id] { promote(id); }, money(next.cost / 2)));
+        }
+        items.push_back(action("New clothes", std::string("A new look from your crew look (") + kLooks[g_look].name + ").",
+                               [id] { newLook(id); }));
+        items.push_back(action("Kick out of the gang", "Gone for good.", [id] { fire(id), g_page = PageRoster; }));
+        items.push_back(back(PageRoster));
+    } else if (g_page == PageHire) {
+        items.push_back(header("HIRE"));
+        items.push_back(info("Standard kit", (g_kit.weapon >= 0 ? std::string(kWeapons[g_kit.weapon].name) : "own weapon") +
+                                                 ", " + kVests[g_kit.vest].name));
+        for (int i = 0; i < kTierCount; ++i) {
+            const Tier& t = kTiers[i];
+            const bool open = rankIndex() >= t.rank;
+            char d[320];
+            snprintf(d, sizeof(d), "%s Health %d, aim %d, wage %d a minute. Comes with a trait of their own. The price includes the standard kit.",
+                     t.blurb, t.health, t.accuracy, t.wage);
+            items.push_back(action(t.name, d, [i] { hire(i); },
+                                   open ? money(t.cost + kitPrice()) : "at " + g_eco.ranks[size_t(t.rank)].name));
+        }
+        items.push_back(back(PageMain));
+    } else if (g_page == PageArmory) {
+        const Recruit* r = g_armoryFor ? recruitById(g_armoryFor) : nullptr;
+        const int forId = r ? g_armoryFor : 0;
+        items.push_back(header(r ? "ARMORY: " + r->name : "STANDARD KIT"));
+        if (!r) items.push_back(info("Street cred", std::to_string(g_bank.cred)));
+        items.push_back(header("WEAPONS"));
+        for (int w = 0; w < kWeaponCount; ++w) {
+            const Gear& g = kWeapons[w];
+            const bool open = rankIndex() >= g.rank, has = r ? r->weapon == w : g_kit.weapon == w;
+            const std::string price = r ? money(g.price) : std::to_string(kitCred(g.rank)) + " cred";
+            items.push_back(action(g.name, r ? "Buy it and hand it over." : "Every new hire gets one, and pays " + money(g.price) + " for it.",
+                                   [forId, w] { buyWeapon(forId, w); },
+                                   has ? "equipped" : open ? price : "at " + g_eco.ranks[size_t(g.rank)].name));
+        }
+        items.push_back(header("VESTS"));
+        for (int v = 0; v < kVestCount; ++v) {
+            const Vest& g = kVests[v];
+            const bool open = rankIndex() >= g.rank, has = r ? r->vest == v : g_kit.vest == v;
+            const std::string price = r ? money(g.price) : std::to_string(kitCred(g.rank)) + " cred";
+            items.push_back(action(g.name, "+" + std::to_string(g.health) + " health.", [forId, v] { buyVest(forId, v); },
+                                   has ? "worn" : open ? price : "at " + g_eco.ranks[size_t(g.rank)].name));
+        }
+        items.push_back(back(r ? PageMember : PageMain));
+    } else if (g_page == PageLook) {
+        items.push_back(header("CREW LOOK"));
+        for (int l = 0; l < kLookCount; ++l)
+            items.push_back(action(kLooks[l].name, "New hires dress like this. The others too, with New clothes on their page.",
+                                   [l] {
+                                       g_look = l;
+                                       saveRoster();
+                                       notifyf("Crew look: %s", kLooks[l].name);
+                                   },
+                                   l == g_look ? "current" : ""));
+        items.push_back(back(PageMain));
+    }
+    return items;
+}
+
 
 std::vector<Item> gangPageItems() {
     std::vector<Item> items;
@@ -2030,6 +2624,7 @@ void drawGangLore(float bx, float by) {
 
 std::vector<Item> menuItems(int here) {
     if (g_gangPage >= 0 && g_gangPage < int(g_gangs.size())) return gangPageItems();
+    if (g_page != PageMain) return crewPageItems();
     g_gangPage = -1;
     std::vector<Item> items;
     items.push_back(header("TURF"));
@@ -2057,15 +2652,18 @@ std::vector<Item> menuItems(int here) {
                            [] { g_turfMap = !g_turfMap; }));
 
     items.push_back(header("CREW"));
-    char crewCount[48];
-    snprintf(crewCount, sizeof(crewCount), "%d/%d rookies", crewAlive(), crewLimit());
+    char crewCount[64];
+    snprintf(crewCount, sizeof(crewCount), "%d/%d with you  |  %zu in the gang", crewAlive(), crewLimit(), g_roster.size());
     items.push_back(info(g_cfg.playerGang, crewCount));
-    items.push_back(action("Recruit a rookie",
-                           "A rookie with a .38 joins you: follows you, rides along, fights in your turf wars. Wage "
-                           "every minute from your bank.",
-                           [] { recruit(true); }, money(g_eco.rookieCost)));
-    if (!g_crew.empty())
-        items.push_back(action("Dismiss the crew", "Sends your whole crew away.", [] { dismissCrew(); }));
+    items.push_back(action("Roster", "Everyone in your gang: level, kills, gear, where they are. Enter on a name: their page.",
+                           [] { g_page = PageRoster; }));
+    items.push_back(action("Hire", "Hire people. Better ones unlock as your rank goes up.", [] { g_page = PageHire; }));
+    items.push_back(action("Standard kit", "The weapon and vest every new hire gets. Costs street cred to set; every hire then pays for the kit.",
+                           [] { g_armoryFor = 0, g_page = PageArmory; }));
+    items.push_back(action("Crew look", std::string("How new hires dress. Now: ") + kLooks[g_look].name + ".", [] { g_page = PageLook; },
+                           kLooks[g_look].name));
+    if (crewAlive() > 0)
+        items.push_back(action("Send everyone home", "Everyone with you goes to reserve: no wages.", [] { dismissCrew(); }));
 
     items.push_back(header("RIVALS"));
     for (const Gang& g : g_gangs) {
@@ -2152,6 +2750,9 @@ void runMenu(int here) {
     if (g_keyBack) {  // on a gang's page: back to the menu
         g_keyBack = false;
         if (g_gangPage >= 0) g_gangPage = -1, g_sel = -1;
+        else if (g_page == PageMember) g_page = PageRoster, g_sel = -1;
+        else if (g_page == PageArmory && g_armoryFor) g_page = PageMember, g_sel = -1;
+        else if (g_page != PageMain) g_page = PageMain, g_sel = -1;
         else g_menuOpen = false;
     }
     if (g_keyEnter && g_menuOpen) {
@@ -2405,6 +3006,7 @@ void mainFiber() {
             sentryTick();
             policeTick();
             updateCrew();
+            rosterTick();
             keepCrewOurs();
             clearBodies(false);
             saveBlipList();
