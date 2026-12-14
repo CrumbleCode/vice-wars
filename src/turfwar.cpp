@@ -1089,7 +1089,7 @@ struct War {
     int toSpawn = 0, total = 0, killed = 0;
     Personality mood = Personality::Aggressive;  // the gang's personality, or this war's pick for an unpredictable one
     int spawnMs = 1500, health = 0, accuracy = 0;  // 0: the game's default
-    bool lieutenantDown = false;
+    bool lieutenantDown = false, lieutenantCame = false;
     uint64_t nextSpawn = 0, outsideSince = 0, startedAt = 0;
     bool spawning = false;
     int savedMaxWanted = -1;
@@ -1187,7 +1187,7 @@ void spawnDefender() {
             return;
         }
         // the last one in is a lieutenant, if the gang has any
-        const bool lieutenant = g_war.toSpawn == 1 && !g->lieutenants.empty();
+        const bool lieutenant = g_war.toSpawn == 1 && !g_war.lieutenantCame && !g->lieutenants.empty();
         const Person lt = lieutenant ? g->lieutenants[size_t(irand(int(g->lieutenants.size())))] : Person{};
         const std::string model = lieutenant ? lt.model : g->models[size_t(irand(int(g->models.size())))];
         Ped p;
@@ -1201,7 +1201,10 @@ void spawnDefender() {
             Defender d;
             d.ped = p;
             d.name = lt.name;
-            if (lieutenant) notifyf("%s's lieutenant %s shows up.", g->name.c_str(), lt.name.c_str());
+            if (lieutenant) {  // one per war, also when a stuck defender is sent back in last
+                g_war.lieutenantCame = true;
+                notifyf("%s's lieutenant %s shows up.", g->name.c_str(), lt.name.c_str());
+            }
             d.blip = addPedBlip(p);
             d.nextTask = now() + 2500;
             g_war.defenders.push_back(d);
