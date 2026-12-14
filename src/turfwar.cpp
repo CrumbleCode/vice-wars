@@ -431,7 +431,7 @@ struct Config {
     int maxAlive = 4;
     float leaveSeconds = 20.f;
     std::string playerGang = "Your Crew";
-    std::string playerStyle = "blip_style_companion";
+    std::string playerStyle = "blip_style_friendly";
     std::vector<std::string> crewModels{"g_m_m_fap_00", "g_m_m_fap_01", "g_m_m_fap_02"};
     uint32_t crewWeapon = 0xA0F6D6A7;  // Scorpio Nipper .38
     int crewMax = 7;  // hard cap; your rank sets the real crew size
@@ -457,7 +457,7 @@ void loadConfig() {
                    "[player]\n"
                    "; your gang's name and its colour on the map (a blip style, see gangs.txt)\n"
                    "name=Your Crew\n"
-                   "style=blip_style_companion\n"
+                   "style=blip_style_friendly\n"
                    "[war]\n"
                    "; 1 = no police while a turf war is on (your wanted level is cleared when it starts)\n"
                    "no_police=1\n"
@@ -480,7 +480,7 @@ void loadConfig() {
     }
     g_cfg.menuKey = int(GetPrivateProfileIntW(L"keys", L"menu", VK_F11, ini.c_str()));
     g_cfg.playerGang = iniString(ini, L"player", L"name", "Your Crew");
-    g_cfg.playerStyle = iniString(ini, L"player", L"style", "blip_style_companion");
+    g_cfg.playerStyle = iniString(ini, L"player", L"style", "blip_style_friendly");
     g_cfg.warNoPolice = GetPrivateProfileIntW(L"war", L"no_police", 1, ini.c_str()) != 0;
     g_cfg.policeAfter = std::clamp(int(GetPrivateProfileIntW(L"war", L"police_after", 2, ini.c_str())), 0, 5);
     g_cfg.maxAlive = std::clamp(int(GetPrivateProfileIntW(L"war", L"max_alive", 4, ini.c_str())), 1, 12);
