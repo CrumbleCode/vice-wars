@@ -2112,7 +2112,7 @@ int g_intel = 0;
 
 struct Attack {
     enum Phase { None, Warning, Live, Away } phase = None;
-    int turf = -1, size = 0, spawned = 0, down = 0;
+    int turf = -1, size = 0, spawned = 0, down = 0, spotMisses = 0;
     std::string gang;
     bool raid = true;
     uint64_t startsAt = 0, endsAt = 0, holdSince = 0, nextSpawn = 0, nextOrders = 0;
@@ -2245,11 +2245,14 @@ void planAttack(bool force = false) {
 }
 
 // A spot on the turf's edge at street level, for an attacker to come in from. Worker fiber.
-bool attackSpot(const Turf& t, float refZ, Vector3* out) {
+// With you near: like a defender, 30-50 m off and not behind you (the edge is often not streamed in, or a deck or
+// a beach a few metres off your height: seen in game, Wonder Whale, nobody came). Away: the turf's edge.
+bool attackSpot(const Turf& t, const Vector3& at, Vector3* out) {
+    if (dist2d(at, t.center) < t.radius + 120.f && defenderSpot(t, at, out)) return true;
     for (int tries = 0; tries < 16; ++tries) {
         const float a = frand(0.f, 6.2831853f), r = t.radius + frand(5.f, 25.f);
-        Vector3 p = vec(t.center.x - std::sin(a) * r, t.center.y + std::cos(a) * r, refZ);
-        if (streetLevel(&p, refZ)) return *out = p, true;
+        Vector3 p = vec(t.center.x - std::sin(a) * r, t.center.y + std::cos(a) * r, at.z);
+        if (streetLevel(&p, at.z)) return *out = p, true;
     }
     return false;
 }
@@ -2261,7 +2264,8 @@ void spawnAttacker() {
         if (g_attack.phase != Attack::Live || !g) return void(g_attack.spawning = false);
         const Turf& t = g_turfs[size_t(g_attack.turf)];
         Vector3 pos;
-        if (!attackSpot(t, coords(me()).z, &pos)) {
+        if (!attackSpot(t, coords(me()), &pos)) {
+            if (++g_attack.spotMisses % 5 == 1) logf("attack: no spot for an attacker yet (%d tries)", g_attack.spotMisses);
             g_attack.nextSpawn = now() + 1000;
             return void(g_attack.spawning = false);
         }
@@ -2275,6 +2279,7 @@ void spawnAttacker() {
             TASK::TASK_WANDER_IN_AREA(p, t.center, t.radius * 0.4f, 1.f, 2.f, FALSE);
             g_attack.people.push_back(p);
             ++g_attack.spawned;
+            logf("attacker %d/%d in, %.0f m from you", g_attack.spawned, g_attack.size, dist2d(pos, coords(me())));
         }
         g_attack.nextSpawn = now() + 700;
         g_attack.spawning = false;
@@ -2382,6 +2387,7 @@ void attackTick() {
         if (alive > 0) endAttack(false);
         else endAttack(true);
     }
+    if (g_attack.raid && g_attack.spawned == 0 && t >= g_attack.endsAt) endAttack(true);  // nobody ever got in
 }
 
 // The attack line on the HUD (when there's no war of yours).
