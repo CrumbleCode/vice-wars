@@ -10,13 +10,13 @@ Build chain, load, notification, a turf circle on the map, overlay.
 ## Milestone 1: gangs and turfs (0.1.x, built)
 - Gangs from `gangs.txt`: name, map colour (blip style), ped models, weapons, strength.
 - Small turfs from `turfs.txt` (a test set in Key Lento, and Vice City), each with an owner and its colour on the map.
-- Gang viewer (dev tool).
+- Gang viewer (dev tool; removed again in 0.4.0).
 - Takeover war: defenders in waves; win by clearing them, lose by dying or leaving. Ownership is saved.
 
-## Milestone 2: crew (0.2.0, built, to test)
+## Milestone 2: crew (0.2.0, done)
 - Rookies that follow, ride along, fight in your wars, and come back after a restart.
 
-## Milestone 3: economy core (0.3.0)
+## Milestone 3: economy core (0.3.0, released)
 - Gang bank (cash), street cred (spendable) and lifetime cred (rank); saved.
 - Rewards: cred and loot for wars, cred for kills.
 - Turf income into a stash per turf (capped), collected by entering the turf.
@@ -25,27 +25,39 @@ Build chain, load, notification, a turf circle on the map, overlay.
 - A bonus on the first wars, so the start moves fast.
 - All numbers in `economy.ini`.
 
-## Milestone 3b: rival characters (in 0.3.0-dev)
+## Milestone 3b: rival characters (0.3.0, released)
 - Five invented gangs with a boss, lieutenants, personality, member names and lines (`gangs\<id>.ini`).
 - Personality changes how a gang fights; a named lieutenant in each takeover; the boss talks to you.
 - A RIVALS section in the menu.
 
+## Milestone 3c: a world that reacts (0.4.0-dev, built)
+- Sentries on rival turfs; hurting one, running one over or shooting near them starts the war.
+- Standing with every gang (attacks and takeovers cost it, time heals it); at war, sentries shoot on sight.
+- Gang pages in the menu: standing, boss, lieutenants, turfs, story.
+- Turf map in the menu, in our own colours, over a ground survey the mod makes as you explore.
+- Smarter spawns: ahead of you, at street level, out of sight; one lieutenant per war.
+
+## Milestone 3d: the crew as a roster (0.4.0-dev, built)
+- Members as individuals: name, tier (Rookie to Made Man), trait, level, XP, kills, wars, promotion from level 5.
+- Hiring by tier, unlocked by rank; armory (12 weapons, 4 vests) per member; a standard kit set with street cred.
+- Orders: with you (wage), home (reserve), guard a turf (no wage, up to 3); hospital instead of death; crew looks.
+
 ## Milestone 4: pushback
 - Counter-attacks on held turfs (rate from heat and size), blinking on the map, income stops, a timer.
-- Defend in person, or the guards fight it out. Guards per turf (bought).
+- Defend in person, or your guards fight it out (guards exist since 0.4.0).
+- Raids and drive-bys by rival gangs on your turfs, more of them the worse your standing.
 - Heat per rival gang; a war cooldown per turf.
 - Three waves per takeover, the last with a lieutenant.
 
 ## Milestone 5: gang building (the unlock board)
 - An unlock board with five branches (crew, arsenal, rides, turf, style): order inside a branch, free choice across
   them. No fixed route.
-- Member tiers (rookie, soldier, enforcer, veteran) and specialists (medic, heavy gunner).
-- Members as individuals: name, kills, XP, promotion.
-- Weapon classes for the crew (pistols to heavy).
-- Gang vehicles (street car, SUV, armored van), spawned at a held turf.
+- Specialists (medic, heavy gunner, driver).
+- Gang vehicles (street car, SUV, armored van), bought, and parked at a turf of yours where they stay.
+- Turf businesses: a drug lab and other rackets that earn money (and draw raids).
+- Base building at your turfs.
 - Turf upgrades: fronts (+income), guard levels.
-- Customization: gang name, colour, outfits/models per tier, tags, car paint; rename members, pick their model,
-  weapon and role.
+- Customization: gang name from the menu, tags, car paint; rename members, pick their role.
 - In-game turf editor: draw, move, rename and delete turfs; turn regions on or off.
 - Sliders for pacing and difficulty (income, wages, counter-attacks, defenders, police).
 
