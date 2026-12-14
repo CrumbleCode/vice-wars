@@ -513,10 +513,10 @@ const char* kDefaultGangs =
     "# Defenders: how many fight for a turf of this gang in a takeover.\n"
     "# Each gang's boss, lieutenants, personality, member names and lines are in gangs\\<id>.ini.\n"
     "lowtide | Low Tide Boys | blip_style_area | g_m_m_cashcity_00, g_f_m_cashcity_00 | 0xA0F6D6A7, 0x9B877501, 0xF6A49C8C | 8\n"
-    "manglares | Los Manglares | blip_style_objective_minor | g_m_m_polillanegra_00, g_m_m_polillanegra_01, g_m_m_polillanegra_02, g_f_m_polillanegra_00 | 0x63701876, 0x9B877501, 0x5DD5E66D | 10\n"
-    "gatorroad | Gator Road MC | blip_style_mission | g_m_m_kingfishers_00, g_f_m_kingfishers_00 | 0xF6A49C8C, 0xDD26FA33, 0x29E48687 | 10\n"
-    "bellacqua | The Bellacqua Family | blip_style_store | g_m_m_italian_mafia_00, g_m_m_italian_mafia_01, g_m_m_italian_mafia_02 | 0xB0942FB7, 0xA4C51AAE, 0x298D4E30 | 12\n"
-    "sangre | Sangre Azul | blip_style_activity | g_m_m_coa_cartel_00, g_m_m_guardia_00, g_f_m_guardia_00 | 0x5DD5E66D, 0x298D4E30, 0x42A2194A | 14\n";
+    "manglares | Los Manglares | blip_style_area | g_m_m_polillanegra_00, g_m_m_polillanegra_01, g_m_m_polillanegra_02, g_f_m_polillanegra_00 | 0x63701876, 0x9B877501, 0x5DD5E66D | 10\n"
+    "gatorroad | Gator Road MC | blip_style_area | g_m_m_kingfishers_00, g_f_m_kingfishers_00 | 0xF6A49C8C, 0xDD26FA33, 0x29E48687 | 10\n"
+    "bellacqua | The Bellacqua Family | blip_style_area | g_m_m_italian_mafia_00, g_m_m_italian_mafia_01, g_m_m_italian_mafia_02 | 0xB0942FB7, 0xA4C51AAE, 0x298D4E30 | 12\n"
+    "sangre | Sangre Azul | blip_style_area | g_m_m_coa_cartel_00, g_m_m_guardia_00, g_f_m_guardia_00 | 0x5DD5E66D, 0x298D4E30, 0x42A2194A | 14\n";
 
 // Default profiles, written to TurfWar\gangs\<id>.ini when missing. Invented characters. Lines: several per key,
 // separated by "|"; {turf} is the turf, {you} your gang.
