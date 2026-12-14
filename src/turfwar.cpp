@@ -1819,33 +1819,6 @@ void resetTurfs() {
     notifyf("All turfs are back with their first owners");
 }
 
-// Which of the game's styles draw a circle on the map, in what colour, under what name: 20 circles in 4 rows of 5,
-// from 120 m north of you, 70 m apart, west to east and north to south.
-const char* const kTestStyles[] = {
-    "blip_style_area", "blip_style_radius", "blip_style_search_area", "blip_style_wanted_area", "blip_style_mission_area",
-    "blip_style_objective_area", "blip_style_objective_minor", "blip_style_mission", "blip_style_neutral",
-    "blip_style_companion", "blip_style_safehouse", "blip_style_loot_objective", "blip_style_activity",
-    "blip_style_objective", "blip_style_store", "blip_style_investigation", "blip_style_enemy", "blip_style_friendly",
-    "blip_style_cop", "blip_style_dead"};
-std::vector<int> g_styleTest;
-
-void styleTest() {
-    if (!g_styleTest.empty()) {
-        for (int& b : g_styleTest) removeBlip(b);
-        g_styleTest.clear();
-        return notifyf("Map style test removed.");
-    }
-    const Vector3 at = coords(me());
-    for (int i = 0; i < 20; ++i) {
-        const int row = i / 5, col = i % 5;
-        const Vector3 c = vec(at.x + float(col - 2) * 70.f, at.y + 120.f + float(3 - row) * 70.f, at.z);
-        const int b = vh::invoke<int>(id::BLIP_ADD_FOR_RADIUS, joaat(kTestStyles[i]), c, 25.f, FALSE);
-        logf("style test row %d, circle %d: %s (%s)", row + 1, col + 1, kTestStyles[i], blipOk(b) ? "made" : "refused");
-        if (blipOk(b)) g_styleTest.push_back(track(b));
-    }
-    notifyf("Map style test: 4 rows of 5 circles north of you. Open the map, hover over them, take a screenshot.");
-}
-
 std::vector<Item> menuItems(int here) {
     std::vector<Item> items;
     items.push_back(header("TURF"));
@@ -1904,10 +1877,6 @@ std::vector<Item> menuItems(int here) {
     items.push_back(action("Remove the model", "Deletes the ped the viewer spawned.", [] { viewerRemove(); }));
 
     items.push_back(header("TURFS"));
-    items.push_back(action(g_styleTest.empty() ? "Map style test" : "Remove the map style test",
-                           "Puts 20 small circles north of you, one for each map style. Open the map and hover over "
-                           "them: the log lists which is which.",
-                           [] { styleTest(); }));
     items.push_back(action("Add turf here", "Adds a 50 m turf where you stand to turfs.txt. Rename it there.",
                            [] { addTurfHere(); }));
     items.push_back(action("Reset all turfs", "Every turf goes back to its first owner from turfs.txt.", [] { resetTurfs(); }));
