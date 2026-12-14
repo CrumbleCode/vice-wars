@@ -1969,11 +1969,27 @@ void runMenu(int here) {
         logoAspect = readPngAspect(path);
         logf("menu logo %s: %s (aspect %.2f)", utf8, logo >= 0 ? "loaded" : "not found, text title", logoAspect);
     }
-    const float x = 0.025f, y = 0.12f, w = 0.27f, row = 0.030f;
+    const float x = 0.025f, y = 0.06f, w = 0.27f, row = 0.030f;
     const float logoW = w - 0.030f, logoH = logo >= 0 ? logoW / logoAspect * windowAspect() : 0.f;
     const float bandH = logo >= 0 ? logoH + 0.020f : 0.045f, headH = bandH + 0.034f;
+    // The rows that fit above the bottom of the screen; the list scrolls to keep the selected row in view.
+    auto rowH = [&](size_t i) { return items[i].header ? row * 1.15f : row; };
+    const float room = 0.96f - 0.045f - (y + headH);
+    static size_t first = 0;
+    if (first >= items.size()) first = 0;
+    if (g_sel >= 0) {
+        const size_t sel = size_t(g_sel);
+        if (sel < first) first = sel > 0 && items[sel - 1].header ? sel - 1 : sel;  // keep its section's header
+        for (;;) {  // scroll down until the selected row fits
+            float used = 0.f;
+            for (size_t i = first; i <= sel && i < items.size(); ++i) used += rowH(i);
+            if (used <= room || first >= sel) break;
+            ++first;
+        }
+    }
+    size_t last = first;  // one past the last row shown
     float h = headH;
-    for (const Item& i : items) h += i.header ? row * 1.15f : row;
+    while (last < items.size() && h - headH + rowH(last) <= room) h += rowH(last), ++last;
     const std::string desc = g_sel >= 0 && g_sel < int(items.size()) ? items[size_t(g_sel)].desc : "";
 
     // Header: title band and your gang's line.
@@ -2004,8 +2020,8 @@ void runMenu(int here) {
              rank().name.c_str(), money(g_bank.cash).c_str(), g_bank.cred, playerTurfCount(), g_turfs.size());
     drawText(crew, x + 0.012f, y + bandH + 0.008f, 0.017f, kGrey, 0);
 
-    float ry = y + headH;
-    for (size_t i = 0; i < items.size(); ++i) {
+    float ry = y + headH, selY = -1.f;
+    for (size_t i = first; i < last; ++i) {
         const Item& it = items[i];
         if (it.header) {
             drawText(it.label.c_str(), x + 0.012f, ry + 0.010f, 0.015f, kAqua, 0);
@@ -2014,6 +2030,7 @@ void runMenu(int here) {
             continue;
         }
         const bool sel = int(i) == g_sel;
+        if (sel) selY = ry;
         if (sel) {
             drawRect(x + 0.006f, ry + 0.002f, w - 0.012f, row - 0.004f, kRowSel);
             drawRect(x + 0.006f, ry + 0.002f, 0.003f, row - 0.004f, kPink);
@@ -2024,17 +2041,21 @@ void runMenu(int here) {
         ry += row;
     }
 
-    // Footer: what the selected row does, and the keys.
-    const float fy = y + h + 0.045f + 0.006f;
-    if (!desc.empty()) {
-        const std::vector<std::string> lines = wrap(desc, 52);
-        const float lh = 0.021f;
-        drawRect(x, fy, w, 0.014f + lh * float(lines.size()), kBg);
-        drawRect(x, fy, 0.003f, 0.014f + lh * float(lines.size()), kPink);
-        for (size_t i = 0; i < lines.size(); ++i)
-            drawText(lines[i].c_str(), x + 0.012f, fy + 0.008f + lh * float(i), 0.0145f, 0xF5EFFFD0, 0);
-    }
+    // More above or below: small arrows at the right.
+    if (first > 0) drawText("^ more", x + w - 0.014f, y + headH - 0.020f, 0.013f, kGrey, 2);
+    if (last < items.size()) drawText("v more", x + w - 0.014f, y + h + 0.014f, 0.013f, kGrey, 2);
     drawText("Up/Down select   Enter choose   Backspace close", x + 0.012f, y + h + 0.014f, 0.014f, kGrey, 0);
+
+    // What the selected row does: a box to the right of the menu, level with the row, kept on screen.
+    if (!desc.empty() && selY >= 0.f) {
+        const std::vector<std::string> lines = wrap(desc, 40);
+        const float lh = 0.021f, bh = 0.016f + lh * float(lines.size()), bw = 0.21f, bx = x + w + 0.006f;
+        const float by = std::min(selY, 0.97f - bh);
+        drawRect(bx, by, bw, bh, kBg);
+        drawRect(bx, by, 0.003f, bh, kPink);
+        for (size_t i = 0; i < lines.size(); ++i)
+            drawText(lines[i].c_str(), bx + 0.012f, by + 0.008f + lh * float(i), 0.0145f, 0xF5EFFFE0, 0);
+    }
 }
 
 // ---- HUD ----------------------------------------------------------------------------------------------------------
