@@ -21,6 +21,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <random>
 #include <string>
@@ -822,11 +823,17 @@ int g_viewerIndex = -1;
 bool g_viewerBusy = false;
 std::string g_viewerNote;
 
+void viewerSpawn(const std::string& model);
 void viewerShow(int index) {
     if (g_viewerBusy) return;
-    g_viewerBusy = true;
     g_viewerIndex = (index % kGangModelCount + kGangModelCount) % kGangModelCount;
-    const std::string model = kGangModels[g_viewerIndex];
+    viewerSpawn(kGangModels[g_viewerIndex]);
+}
+
+// Puts a ped of this model 4 m in front of you, facing you (replacing the last one).
+void viewerSpawn(const std::string& model) {
+    if (g_viewerBusy) return;
+    g_viewerBusy = true;
     post([model] {
         if (g_viewerPed.valid()) deleteEntity(g_viewerPed), g_viewerPed = Entity{};
         const Ped p = me();
@@ -960,6 +967,21 @@ void loadEconomy() {
          g_eco.rookieCost, g_eco.rookieWage, g_eco.turfIncome, g_eco.stashMinutes);
 }
 
+// ---- Standing with each gang ---------------------------------------------------------------------------------------
+// 0-100, 50 to start. Starting a war costs 10, taking the turf 15 more; it heals by 1 every 4 minutes up to 50.
+// Below 20 the gang is at war with you: its sentries open fire when you come close.
+std::map<std::string, int> g_standing;
+constexpr int kAtWar = 20;
+int standing(const std::string& gang) {
+    const auto it = g_standing.find(gang);
+    return it == g_standing.end() ? 50 : it->second;
+}
+const char* standingName(int v) {
+    return v >= 60 ? "Respect" : v >= 40 ? "Neutral" : v >= kAtWar ? "Bad blood" : "At war";
+}
+uint32_t standingColour(int v) { return v >= 60 ? 0x22E5D4FF : v >= 40 ? 0xF5EFFFFF : v >= kAtWar ? 0xFF8C42FF : 0xFF4747FF; }
+void changeStanding(const std::string& gang, int delta, const char* why);
+
 void loadBank() {
     const std::wstring save = g_dataDir + L"\\save.ini";
     const bool fresh = GetPrivateProfileIntW(L"gang", L"started", 0, save.c_str()) == 0;
@@ -970,6 +992,7 @@ void loadBank() {
     g_bank.dirty = fresh;
     for (Turf& t : g_turfs)
         if (t.owner == kPlayerId) t.stash = float(atof(iniString(save, L"stash", widen(t.name).c_str(), "0").c_str()));
+    for (const Gang& g : g_gangs) g_standing[g.id] = std::clamp(iniInt(save, L"standing", widen(g.id).c_str(), 50), 0, 100);
     logf("bank: $%.0f, cred %d (lifetime %d)%s", g_bank.cash, g_bank.cred, g_bank.lifetime, fresh ? ", new game" : "");
 }
 
@@ -985,6 +1008,8 @@ void saveBank() {
     for (const Turf& t : g_turfs)
         if (t.owner == kPlayerId)
             WritePrivateProfileStringW(L"stash", widen(t.name).c_str(), std::to_wstring(int(t.stash)).c_str(), save.c_str());
+    for (const auto& st : g_standing)
+        WritePrivateProfileStringW(L"standing", widen(st.first).c_str(), std::to_wstring(st.second).c_str(), save.c_str());
 }
 
 int rankIndex() {
@@ -1237,6 +1262,19 @@ void policeTick() {
     notifyf("Somebody called the cops about the shooting.");
 }
 
+void changeStanding(const std::string& gang, int delta, const char* why) {
+    const Gang* g = gangById(gang);
+    if (!g) return;
+    const int before = standing(gang), after = std::clamp(before + delta, 0, 100);
+    g_standing[gang] = after;
+    g_bank.dirty = true;
+    logf("standing with %s %+d (%s) -> %d", g->name.c_str(), delta, why, after);
+    if (std::string(standingName(before)) != standingName(after)) {
+        if (after < kAtWar) notifyf("%s is at war with you: their people shoot on sight.", g->name.c_str());
+        else notifyf("%s: %s.", g->name.c_str(), standingName(after));
+    }
+}
+
 // Sentries: a few of the owner's soldiers hanging around a rival turf you come near. They leave you alone until you
 // start something (shoot at or near them, hit one, run one over); then the war for that turf starts and they fight in
 // it as its first defenders.
@@ -1272,6 +1310,7 @@ void startWar(int turfIndex) {
         default: break;
     }
     g_war.total = g_war.toSpawn = g->defenders + extra;
+    changeStanding(g->id, -10, "attacked");
     if (g_sentryTurf == turfIndex) {  // the sentries are its first defenders
         for (const Ped& s : g_sentries) {
             if (!exists(s)) continue;
@@ -1326,6 +1365,7 @@ void endWar(bool won, const char* why) {
     const Gang* lg = gangById(g_war.gang);
     g_war.on = false;
     if (won) {
+        changeStanding(g_war.gang, -15, "turf taken");
         t.owner = kPlayerId;
         t.stash = 0.f;
         saveOwner(t);
@@ -1451,6 +1491,12 @@ void spawnSentries(int turfIndex) {
 }
 
 void sentryTick() {
+    static uint64_t nextHeal = now() + 240000;  // standing heals by 1 every 4 minutes, up to 50
+    if (now() >= nextHeal) {
+        nextHeal = now() + 240000;
+        for (auto& st : g_standing)
+            if (st.second < 50) ++st.second, g_bank.dirty = true;
+    }
     if (g_war.on || g_sentrySpawning) return;
     const Ped p = me();
     if (isDead(p)) return;
@@ -1458,15 +1504,18 @@ void sentryTick() {
     if (g_sentryTurf >= 0) {
         const Turf& t = g_turfs[size_t(g_sentryTurf)];
         if (t.owner == kPlayerId || dist2d(at, t.center) - t.radius > 150.f) return dropSentries();
-        // Trouble: one hit, down or knocked over near you, or you shooting close to one.
+        // Trouble: one hit, down or knocked over near you, or you shooting close to one; at war, just coming close.
         const bool shooting = PED::IS_PED_SHOOTING(p) != FALSE;
+        const bool atWar = standing(t.owner) < kAtWar;
         for (const Ped& s : g_sentries) {
             if (!exists(s)) continue;
             const float d = dist2d(coords(s), at);
             const bool hurt = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(s, p, TRUE, FALSE) || isKilled(s);
-            if (hurt || (shooting && d < 40.f) || (d < 12.f && PED::IS_PED_RAGDOLL(s))) {
+            const bool seen = atWar && d < 30.f;
+            if (hurt || seen || (shooting && d < 40.f) || (d < 12.f && PED::IS_PED_RAGDOLL(s))) {
                 const Gang* g = gangById(t.owner);
-                notifyf("You started trouble on %s's turf.", g ? g->name.c_str() : "a rival");
+                if (seen && !hurt) notifyf("%s's people know your face. They open fire!", g ? g->name.c_str() : "A rival");
+                else notifyf("You started trouble on %s's turf.", g ? g->name.c_str() : "a rival");
                 logf("sentry triggered the war (%s)", hurt ? "hurt" : shooting ? "shots" : "knocked over");
                 return startWar(g_sentryTurf);
             }
@@ -1992,7 +2041,75 @@ void drawTurfMap(float px, float py, float pw, float ph) {
     for (const Gang& g : g_gangs) chip(g.id, g.name);
 }
 
+std::vector<std::string> wrap(const std::string& text, size_t width);
+int g_gangPage = -1;  // the rival whose page is open in the menu
+size_t g_memberIndex = 0;
+
+std::vector<Item> gangPageItems() {
+    std::vector<Item> items;
+    const Gang& g = g_gangs[size_t(g_gangPage)];
+    items.push_back(header(g.name));
+    const int st = standing(g.id);
+    items.push_back(info("Standing", std::string(standingName(st)) + "  " + std::to_string(st) + "/100"));
+    items.push_back(info("Style", kPersonalityNames[int(g.personality)]));
+    if (!g.boss.name.empty()) items.push_back(info("Boss", g.boss.name + (g.bossNick.empty() ? "" : " \"" + g.bossNick + "\"")));
+    for (const Person& l : g.lieutenants) items.push_back(info("Lieutenant", l.name));
+    int held = 0;
+    for (const Turf& t : g_turfs) held += t.owner == g.id;
+    items.push_back(header("TURFS (" + std::to_string(held) + ")"));
+    const Vector3 at = coords(me());
+    for (const Turf& t : g_turfs) {
+        if (t.owner != g.id) continue;
+        const float d = dist2d(at, t.center);
+        char dist[32];
+        if (d < 1000.f) snprintf(dist, sizeof(dist), "%.0f m", d);
+        else snprintf(dist, sizeof(dist), "%.1f km", d / 1000.f);
+        items.push_back(info(t.name, dist));
+    }
+    items.push_back(header("MEMBERS"));
+    if (!g.models.empty()) {
+        const size_t n = g.models.size();
+        items.push_back(action("Show a member", "Puts one of " + g.name + "'s people in front of you, facing you. Again: the next one.",
+                               [n] {
+                                   const Gang& gg = g_gangs[size_t(g_gangPage)];
+                                   viewerSpawn(gg.models[g_memberIndex % n]);
+                                   g_memberIndex = (g_memberIndex + 1) % n;
+                               },
+                               std::to_string(g_memberIndex % n + 1) + "/" + std::to_string(n)));
+        items.push_back(action("Send the member away", "Removes the one you're looking at.", [] { viewerRemove(); }));
+    }
+    items.push_back(action("Back", "Back to the menu.", [] { g_gangPage = -1; viewerRemove(); }));
+    return items;
+}
+
+// A rival's story and what it thinks of you, beside the menu on its page.
+void drawGangLore(float bx, float by) {
+    const Gang& g = g_gangs[size_t(g_gangPage)];
+    std::vector<std::string> lines = wrap(g.bio, 40);
+    const int st = standing(g.id);
+    const float bw = 0.24f, lh = 0.021f;
+    const float bh = 0.090f + lh * float(lines.size()) + (g.linesStart.empty() ? 0.f : lh * 3.f);
+    drawRect(bx, by, bw, bh, 0x0D0A1AEB);
+    drawRect(bx, by, 0.003f, bh, ownerColour(g.id));
+    float y = by + 0.010f;
+    drawText("STANDING", bx + 0.012f, y, 0.0135f, 0x9B8DB8FF, 0);
+    drawText(standingName(st), bx + bw - 0.012f, y, 0.0145f, standingColour(st), 2);
+    y += 0.026f;
+    drawRect(bx + 0.012f, y, bw - 0.024f, 0.008f, 0x2C2650FF);  // the bar, with a mark where they turn hostile
+    drawRect(bx + 0.012f, y, (bw - 0.024f) * float(st) / 100.f, 0.008f, standingColour(st));
+    drawRect(bx + 0.012f + (bw - 0.024f) * float(kAtWar) / 100.f, y - 0.003f, 0.0015f, 0.014f, 0xFF4747FF);
+    y += 0.022f;
+    for (const std::string& l : lines) drawText(l.c_str(), bx + 0.012f, y, 0.0145f, 0xF5EFFFE0, 0), y += lh;
+    if (!g.linesStart.empty()) {
+        y += 0.008f;
+        for (const std::string& l : wrap("\"" + fill(g.linesStart[0], "your turf") + "\"", 40))
+            drawText(l.c_str(), bx + 0.012f, y, 0.0140f, 0xFFC94AFF, 0), y += lh;
+    }
+}
+
 std::vector<Item> menuItems(int here) {
+    if (g_gangPage >= 0 && g_gangPage < int(g_gangs.size())) return gangPageItems();
+    g_gangPage = -1;
     std::vector<Item> items;
     items.push_back(header("TURF"));
     if (g_war.on) {
@@ -2041,7 +2158,9 @@ std::vector<Item> menuItems(int here) {
             for (size_t i = 0; i < g.lieutenants.size(); ++i) desc += (i ? ", " : " ") + g.lieutenants[i].name;
             desc += ".";
         }
-        items.push_back(action(g.name, desc, [] {}, std::to_string(held) + " turfs"));
+        const int index = int(&g - g_gangs.data());
+        items.push_back(action(g.name, desc + " Enter: their page.", [index] { g_gangPage = index, g_memberIndex = 0; },
+                               std::to_string(held) + " turfs"));
     }
 
     items.push_back(header("GANG VIEWER"));
@@ -2118,7 +2237,11 @@ void runMenu(int here) {
     if (g_sel < 0 || g_sel >= int(items.size()) || !selectable(items[size_t(g_sel)])) g_sel = -1, moveSel(items, 1);
     if (g_keyUp) g_keyUp = false, moveSel(items, -1);
     if (g_keyDown) g_keyDown = false, moveSel(items, 1);
-    if (g_keyBack) g_keyBack = false, g_menuOpen = false;
+    if (g_keyBack) {  // on a gang's page: back to the menu
+        g_keyBack = false;
+        if (g_gangPage >= 0) g_gangPage = -1, g_sel = -1, viewerRemove();
+        else g_menuOpen = false;
+    }
     if (g_keyEnter && g_menuOpen) {
         g_keyEnter = false;
         const std::string picked = items[size_t(g_sel)].label;
@@ -2224,7 +2347,8 @@ void runMenu(int here) {
     drawText("Up/Down select   Enter choose   Backspace close", x + 0.012f, y + h + 0.014f, 0.014f, kGrey, 0);
 
     // What the selected row does: a box to the right of the menu, level with the row, kept on screen.
-    if (g_turfMap) drawTurfMap(x + w + 0.006f, y, 0.97f - (x + w + 0.006f), 0.88f);
+    if (g_gangPage >= 0) drawGangLore(x + w + 0.006f, y);
+    else if (g_turfMap) drawTurfMap(x + w + 0.006f, y, 0.97f - (x + w + 0.006f), 0.88f);
     else if (!desc.empty() && selY >= 0.f) {
         const std::vector<std::string> lines = wrap(desc, 40);
         const float lh = 0.021f, bh = 0.016f + lh * float(lines.size()), bw = 0.21f, bx = x + w + 0.006f;
