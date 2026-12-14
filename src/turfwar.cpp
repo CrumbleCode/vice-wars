@@ -24,6 +24,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "natives.h"  // ViceHook SDK: main.h, types.h, nativecaller.h
@@ -1831,6 +1832,61 @@ float windowAspect();
 float textWidth(const std::string& s, float size);
 bool g_turfMap = false;  // the menu's turf map is open
 
+// The turf map's background: our own survey of the ground, made while you play (nothing is read from the game's
+// files). The world is cut into 20 m cells; each tick a few unknown cells near you are probed: water (the water's
+// surface above the ground), road, or land. Kept in TurfWar\mapcache.txt, so the map fills in as you explore.
+namespace survey {
+constexpr float kCell = 20.f;
+enum : uint8_t { Unknown = 0, Water = 1, Land = 2, Road = 3 };
+std::unordered_map<int64_t, uint8_t> g_cells;
+bool g_loaded = false, g_dirty = false;
+int64_t key(int ix, int iy) { return (int64_t(ix) << 32) ^ int64_t(uint32_t(iy)); }
+uint8_t at(int ix, int iy) {
+    const auto it = g_cells.find(key(ix, iy));
+    return it == g_cells.end() ? Unknown : it->second;
+}
+std::wstring path() { return g_dataDir + L"\\mapcache.txt"; }
+void load() {
+    g_loaded = true;
+    if (FILE* f = _wfopen(path().c_str(), L"r")) {
+        int ix, iy, t;
+        while (fscanf(f, "%d %d %d", &ix, &iy, &t) == 3) g_cells[key(ix, iy)] = uint8_t(t);
+        fclose(f);
+    }
+    logf("map survey: %zu cells known", g_cells.size());
+}
+void save() {
+    if (!g_dirty) return;
+    g_dirty = false;
+    if (FILE* f = _wfopen(path().c_str(), L"w")) {
+        for (const auto& c : g_cells) fprintf(f, "%d %d %d\n", int(c.first >> 32), int(int32_t(uint32_t(c.first))), int(c.second));
+        fclose(f);
+    }
+}
+// Probe up to 24 unknown cells within 220 m of you (the ground further out may not be loaded).
+void tick() {
+    if (!g_loaded) load();
+    const Ped p = me();
+    if (!p.valid()) return;
+    const Vector3 at0 = coords(p);
+    for (int n = 0, tries = 0; n < 24 && tries < 80; ++tries) {
+        const float a = frand(0.f, 6.2831853f), r = 220.f * std::sqrt(frand(0.f, 1.f));
+        const int ix = int(std::floor((at0.x + std::cos(a) * r) / kCell)), iy = int(std::floor((at0.y + std::sin(a) * r) / kCell));
+        if (at(ix, iy) != Unknown) continue;
+        const Vector3 c = vec((float(ix) + 0.5f) * kCell, (float(iy) + 0.5f) * kCell, at0.z);
+        float gz;
+        if (!groundZ(c.x, c.y, at0.z + 120.f, &gz)) continue;  // not loaded: try later
+        alignas(16) float wz[4] = {};
+        const bool water = WATER::GET_WATER_HEIGHT(vec(c.x, c.y, gz + 50.f), reinterpret_cast<Any>(wz)) && wz[0] > gz + 0.3f;
+        uint8_t t = water ? Water : Land;
+        if (!water && PATHFIND::IS_POINT_ON_ROAD(vec(c.x, c.y, gz + 0.5f), Entity{})) t = Road;
+        g_cells[key(ix, iy)] = t;
+        g_dirty = true;
+        ++n;
+    }
+}
+}  // namespace survey
+
 // Our own colour for an owner: your crew aqua, each gang one of the brand's colours (by its place in gangs.txt).
 uint32_t ownerColour(const std::string& owner) {
     static const uint32_t kGangColours[] = {0xFF2E88FF, 0xFFC94AFF, 0xFF8C42FF, 0xB48CFFFF, 0xFF4747FF, 0x7CFF6BFF};
@@ -1871,19 +1927,59 @@ void drawTurfMap(float px, float py, float pw, float ph) {
     const float ox = px + 0.015f + (areaW - spanX * kx) / 2.f, oy = top + (areaH - spanY * ky) / 2.f;
     auto sx = [&](float x) { return ox + (x - minX) * kx; };
     auto sy = [&](float y) { return oy + (maxY - y) * ky; };
+    // Background: the surveyed cells, a row at a time, runs of the same kind drawn as one rectangle.
+    {
+        const int ix0 = int(std::floor(minX / survey::kCell)), ix1 = int(std::floor(maxX / survey::kCell));
+        const int iy0 = int(std::floor(minY / survey::kCell)), iy1 = int(std::floor(maxY / survey::kCell));
+        const float cw = survey::kCell * kx, chh = survey::kCell * ky;
+        for (int iy = iy0; iy <= iy1; ++iy) {
+            int run = ix0;
+            uint8_t kind = survey::at(ix0, iy);
+            for (int ix = ix0 + 1; ix <= ix1 + 1; ++ix) {
+                const uint8_t k = ix <= ix1 ? survey::at(ix, iy) : 255;
+                if (k == kind) continue;
+                if (kind != survey::Unknown) {
+                    const uint32_t col = kind == survey::Water ? 0x16124AFF : kind == survey::Road ? 0x5A5280FF : 0x2C2650FF;
+                    const float x0 = std::max(sx(float(run) * survey::kCell), px + 0.004f);
+                    const float x1 = std::min(sx(float(ix) * survey::kCell), px + pw - 0.004f);
+                    const float y0 = sy(float(iy + 1) * survey::kCell);
+                    if (x1 > x0 && y0 >= top && y0 + chh <= py + ph - legendH) drawRect(x0, y0, x1 - x0, chh + 0.0004f, col);
+                }
+                run = ix, kind = k;
+            }
+        }
+        (void)cw;
+    }
     for (size_t i : shown) {
         const Turf& t = g_turfs[i];
         const uint32_t c = ownerColour(t.owner);
         const float cx = sx(t.center.x), cy = sy(t.center.y), rx = t.radius * kx, ry = t.radius * ky;
-        constexpr int kStrips = 14;
+        constexpr int kStrips = 28;
         for (int k = 0; k < kStrips; ++k) {
             const float v = -1.f + (float(k) + 0.5f) * 2.f / kStrips, half = rx * std::sqrt(1.f - v * v);
-            drawRect(cx - half, cy + v * ry - ry / kStrips, half * 2.f, ry * 2.f / kStrips + 0.0006f, (c & 0xFFFFFF00u) | 0x70);
+            const float y0 = cy + v * ry - ry / kStrips, hh = ry * 2.f / kStrips + 0.0004f;
+            drawRect(cx - half, y0, half * 2.f, hh, (c & 0xFFFFFF00u) | 0x58);
+            const float edge = std::max(0.0018f, half * 0.12f);  // a brighter rim
+            drawRect(cx - half, y0, edge, hh, (c & 0xFFFFFF00u) | 0xE0);
+            drawRect(cx + half - edge, y0, edge, hh, (c & 0xFFFFFF00u) | 0xE0);
         }
         const bool war = g_war.on && g_war.turf == int(i);
         drawText(t.name.c_str(), cx, cy - 0.012f, 0.0135f, war ? 0xFF4747FF : 0xF5EFFFFF, 1);
     }
-    drawRect(sx(at.x) - 0.004f, sy(at.y) - 0.004f * aspect, 0.008f, 0.008f * aspect, 0xFFFFFFFF);
+    {  // you: a white square, with a pink dot where you look
+        const float ux = sx(at.x), uy = sy(at.y), look = camHeading();
+        drawRect(ux - 0.004f, uy - 0.004f * aspect, 0.008f, 0.008f * aspect, 0xFFFFFFFF);
+        const float dx = -std::sin(look) * 0.011f, dy = -std::cos(look) * 0.011f * aspect;
+        drawRect(ux + dx - 0.0025f, uy + dy - 0.0025f * aspect, 0.005f, 0.005f * aspect, 0xFF2E88FF);
+        drawText("YOU", ux, uy + 0.008f * aspect, 0.012f, 0xFFFFFFFF, 1);
+    }
+    // scale bar: 250 m
+    {
+        const float bx = px + pw - 0.015f - 250.f * kx, byy = py + 0.022f;
+        drawRect(bx, byy, 250.f * kx, 0.003f, 0xF5EFFFC0);
+        drawText("250 m", bx + 125.f * kx, byy + 0.005f, 0.012f, 0xF5EFFFC0, 1);
+        drawText("N ^", bx - 0.02f, byy - 0.006f, 0.013f, 0xF5EFFFC0, 1);
+    }
     // legend
     float lx = px + 0.012f;
     const float ly = py + ph - legendH + 0.008f;
@@ -2278,6 +2374,9 @@ void mainFiber() {
             saveBlipList();
             static uint64_t nextSave = 0;
             if (now() >= nextSave) nextSave = now() + 5000, saveBank();
+            survey::tick();
+            static uint64_t nextSurveySave = 0;
+            if (now() >= nextSurveySave) nextSurveySave = now() + 30000, survey::save();
         }
         if (!g_menuOpen) drawHud(here);  // the menu shows the same, and would overlap
         drawSentryTags();
