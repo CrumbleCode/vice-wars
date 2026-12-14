@@ -2231,7 +2231,8 @@ void planAttack(bool force = false) {
     if (warn > 0) {
         g_attack.dot = addDotBlip(t.center, "blip_style_heat_vehicle", 1.3f);
         if (g_intel >= 2 || force)
-            notifyf("Intel: %s is coming for %s in %d min, %d of them (%s).", g.name.c_str(), t.name.c_str(), warn / 60,
+            notifyf("Intel: %s is coming for %s in %s, %d of them (%s).", g.name.c_str(), t.name.c_str(),
+                    warn < 60 ? (std::to_string(warn) + " s").c_str() : (std::to_string(warn / 60) + " min").c_str(),
                     g_attack.size, g_attack.raid ? "a raid" : "a drive-by");
         else
             notifyf("Lookouts: trouble is coming to %s in a minute.", t.name.c_str());
