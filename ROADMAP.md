@@ -43,6 +43,9 @@ Build chain, load, notification, a turf circle on the map, overlay.
 - Orders: with you (wage), home (reserve), guard a turf (no wage, up to 3); hospital instead of death; crew looks.
 
 ## Milestone 4: pushback
+- **Top priority: real drive-bys.** A rival car drives through your turf with gang members shooting from the
+  windows, then drives off; you can chase it, shoot the driver or wreck the car. (Built so far: raids and drive-bys
+  with intel warnings and a red dot on the map, but drive-by attackers come on foot.)
 - Counter-attacks on held turfs (rate from heat and size), blinking on the map, income stops, a timer.
 - Defend in person, or your guards fight it out (guards exist since 0.4.0).
 - Raids and drive-bys by rival gangs on your turfs, more of them the worse your standing.
