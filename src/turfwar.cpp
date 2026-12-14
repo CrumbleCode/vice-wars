@@ -1425,7 +1425,7 @@ void spawnSentries(int turfIndex) {
     post([turfIndex] {
         const Turf& t = g_turfs[size_t(turfIndex)];
         const Gang* g = gangById(t.owner);
-        const int want = g ? std::clamp(g->defenders / 4, 2, 4) : 0;
+        const int want = g ? std::clamp((g->defenders + 2) / 3, 4, 6) : 0;  // at least 4, a third of the defenders
         const float refZ = coords(me()).z;
         for (int n = 0, tries = 0; g && n < want && tries < want * 10 && g_sentryTurf == turfIndex && !g_war.on; ++tries) {
             const float a = frand(0.f, 6.2831853f), r = t.radius * frand(0.15f, 0.7f);
