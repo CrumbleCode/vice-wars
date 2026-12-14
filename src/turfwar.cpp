@@ -250,6 +250,12 @@ bool selfTest() {
 Ped me() { return vh::invoke<Entity>(id::PLAYER_PED_ID); }
 bool exists(const Entity& e) { return e.valid() && vh::invoke<bool>(id::DOES_ENTITY_EXIST, e); }
 bool isDead(const Entity& e) { return vh::invoke<bool>(id::IS_ENTITY_DEAD, e); }
+// Killed peds in this build are often left at 6-10 health and not flagged dead (Kerosene's isKilled, MIT): at or
+// below 20 health counts as killed, for peds with plenty to lose.
+bool isKilled(const Ped& p) {
+    if (!exists(p) || isDead(p)) return true;
+    return ENTITY::GET_ENTITY_HEALTH(p) <= 20 && ENTITY::GET_ENTITY_MAX_HEALTH(p, FALSE) > 60;
+}
 Vector3 coords(const Entity& e) { return vh::invoke<Vector3>(id::GET_ENTITY_COORDS, e, FALSE); }
 float heading(const Entity& e) { return vh::invoke<float>(id::GET_ENTITY_HEADING, e); }
 float dist2d(const Vector3& a, const Vector3& b) { return std::hypot(a.x - b.x, a.y - b.y); }
@@ -1282,7 +1288,7 @@ void updateWar() {
     }
     for (Defender& d : g_war.defenders) {
         if (d.down) continue;
-        if (!exists(d.ped) || isDead(d.ped)) {
+        if (isKilled(d.ped)) {
             d.down = true;
             d.downAt = t;
             ++g_war.killed;
@@ -1512,7 +1518,7 @@ void updateCrew() {
             changed = true;
             continue;
         }
-        if (c.deadAt == 0 && isDead(c.ped)) {
+        if (c.deadAt == 0 && isKilled(c.ped)) {
             c.deadAt = t;
             removeBlip(c.blip);
             changed = true;
