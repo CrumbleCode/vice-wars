@@ -1001,12 +1001,14 @@ void rosterWarEnd(bool won, int killed);
 // Called every tick with the time since the last one. Income piles up in each of your turfs' stash; wages are paid
 // from the bank every minute.
 double g_wageClock = 0, g_lastWarning = -1e9, g_clock = 0;
+bool underAttack(int turf);
 void economyTick(double seconds, int here) {
     g_clock += seconds;
     const float perSecond = g_eco.turfIncome / 60.f;
     for (Turf& t : g_turfs)
         if (t.owner == kPlayerId)
-            t.stash = std::min(t.stash + perSecond * float(seconds), g_eco.turfIncome * g_eco.stashMinutes);
+            if (!underAttack(int(&t - g_turfs.data())))  // no income while it's attacked
+                t.stash = std::min(t.stash + perSecond * float(seconds), g_eco.turfIncome * g_eco.stashMinutes);
     if (here >= 0) {  // collect: stand in one of your turfs
         Turf& t = g_turfs[size_t(here)];
         if (t.owner == kPlayerId && t.stash >= 1.f) {
@@ -2077,6 +2079,314 @@ void rosterTick() {
     }
 }
 
+// ---- Pushback: raids and drive-bys on your turfs ------------------------------------------------------------------
+// Now and then a rival comes for one of your turfs: the worse your standing with it and the more turfs you hold, the
+// more often. A raid tries to take the turf: if its people hold it for two minutes (no guards standing, you not
+// there), it's theirs. A drive-by is a hit and run: it takes half the stash. Intel, bought in the menu, warns you one
+// or two minutes ahead and puts a red dot on the map. Near the turf it is fought out for real (your guards, your crew
+// and you against their people); far away, it's decided on strength: your guards against theirs.
+struct IntelLevel {
+    const char* name;
+    int rank, cash, cred, warnSeconds;
+    const char* text;
+};
+const IntelLevel kIntel[] = {
+    {"No intel", 0, 0, 0, 0, "You hear about an attack when the shooting starts."},
+    {"Lookouts", 1, 2000, 10, 60, "Kids on bikes watch the streets: a warning a minute ahead."},
+    {"Informant", 3, 6000, 25, 120, "Someone inside talks: two minutes ahead, who and how many."},
+    {"Police scanner", 5, 15000, 50, 120, "Two minutes ahead, and the cops stay away while you defend."},
+};
+constexpr int kIntelCount = int(sizeof(kIntel) / sizeof(kIntel[0]));
+int g_intel = 0;
+
+struct Attack {
+    enum Phase { None, Warning, Live, Away } phase = None;
+    int turf = -1, size = 0, spawned = 0, down = 0;
+    std::string gang;
+    bool raid = true;
+    uint64_t startsAt = 0, endsAt = 0, holdSince = 0, nextSpawn = 0, nextOrders = 0;
+    int dot = 0;
+    bool spawning = false;
+    std::vector<Ped> people;
+} g_attack;
+uint64_t g_nextAttackRoll = 0, g_lastAttackEnd = 0;
+std::map<int, uint64_t> g_turfCooldown;  // turf index -> no attack before this time
+
+void loadIntel() { g_intel = std::clamp(iniInt(g_dataDir + L"\\save.ini", L"defense", L"intel", 0), 0, kIntelCount - 1); }
+void buyIntel(int level) {
+    const IntelLevel& l = kIntel[level];
+    if (level != g_intel + 1) return;
+    if (rankIndex() < l.rank) return notifyf("%s: unlocked at %s", l.name, g_eco.ranks[size_t(l.rank)].name.c_str());
+    if (g_bank.cash < l.cash || g_bank.cred < l.cred)
+        return notifyf("%s costs %s and %d street cred", l.name, money(l.cash).c_str(), l.cred);
+    addCash(-l.cash, "intel");
+    g_bank.cred -= l.cred, g_bank.dirty = true;
+    g_intel = level;
+    WritePrivateProfileStringW(L"defense", L"intel", std::to_wstring(g_intel).c_str(), (g_dataDir + L"\\save.ini").c_str());
+    notifyf("Intel: %s. %s", l.name, l.text);
+}
+
+bool underAttack(int turf) { return g_attack.phase >= Attack::Live && g_attack.turf == turf; }
+
+// Your guards posted to this turf and not in hospital, as a strength.
+int guardPower(const std::string& turf, int* count) {
+    int power = 0, n = 0;
+    for (const Recruit& r : g_roster)
+        if (r.post == turf && r.hospital == 0) power += 10 * (r.tier + 1) + 2 * r.level + kVests[r.vest].health / 20, ++n;
+    if (count) *count = n;
+    return power;
+}
+
+void endAttack(bool held) {
+    Turf& t = g_turfs[size_t(g_attack.turf)];
+    const Gang* g = gangById(g_attack.gang);
+    const std::string who = g ? g->name : "A rival";
+    removeBlip(g_attack.dot);
+    for (const Ped& p : g_attack.people) g_bodies.push_back({p, now() + (isKilled(p) ? 15000 : 0)});
+    g_attack.people.clear();
+    if (held) {
+        const int cred = 5 + g_attack.down;
+        addCred(cred, "turf held");
+        notifyf("%s held against %s! +%d cred.", t.name.c_str(), who.c_str(), cred);
+        for (Recruit& r : g_roster)
+            if (r.post == t.name && r.hospital == 0) addXp(r, 20);
+    } else if (g_attack.raid) {
+        notifyf("%s took %s from you.", who.c_str(), t.name.c_str());
+        t.owner = g_attack.gang;
+        t.stash = 0.f;
+        saveOwner(t);
+        showTurf(t);
+        for (Recruit& r : g_roster)
+            if (r.post == t.name) r.post = "reserve";  // the guards come home
+        if (g && !g->linesWon.empty()) bossSays(*g, g->linesWon, t.name);
+    } else {
+        const float stolen = std::floor(t.stash / 2.f);
+        t.stash -= stolen;
+        notifyf("%s's drive-by on %s: they got away with %s of the stash.", who.c_str(), t.name.c_str(), money(stolen).c_str());
+    }
+    saveRoster();
+    logf("=== %s on %s by %s: %s (%d of %d down) ===", g_attack.raid ? "raid" : "drive-by", t.name.c_str(), who.c_str(),
+         held ? "held" : "lost", g_attack.down, g_attack.size);
+    g_turfCooldown[g_attack.turf] = now() + 15 * 60000;
+    g_lastAttackEnd = now();
+    if (!g_war.on) holdPolice(false);
+    g_attack = Attack{};
+}
+
+// Far away: strength against strength, after a while. Guards can end up in hospital either way.
+void resolveAway() {
+    const Turf& t = g_turfs[size_t(g_attack.turf)];
+    int guards = 0;
+    const int ours = guardPower(t.name, &guards);
+    const float theirs = float(g_attack.size - g_attack.down) * 14.f * frand(0.7f, 1.3f);
+    const bool held = guards > 0 && float(ours) >= theirs;
+    for (Recruit& r : g_roster)
+        if (r.post == t.name && r.hospital == 0 && frand(0.f, 1.f) < (held ? 0.25f : 0.6f)) {
+            r.hospital = r.trait == Lucky ? 150 : 300;
+            addCash(-kHospitalBill, "hospital");
+        }
+    g_attack.down += held ? g_attack.size - g_attack.down : 0;
+    endAttack(held);
+}
+
+void planAttack() {
+    std::vector<int> mine;
+    for (size_t i = 0; i < g_turfs.size(); ++i) {
+        const auto cd = g_turfCooldown.find(int(i));
+        if (g_turfs[i].owner == kPlayerId && (cd == g_turfCooldown.end() || now() >= cd->second)) mine.push_back(int(i));
+    }
+    if (mine.empty() || g_gangs.empty()) return;
+    const Gang& g = g_gangs[size_t(irand(int(g_gangs.size())))];
+    int held = 0;
+    for (const Turf& t : g_turfs) held += t.owner == g.id;
+    if (held == 0) return;  // a gang without turfs has nobody to send
+    // per roll (a minute): 3 %, up to +12 % at war with you, +1 % per turf you hold
+    const float chance = 0.03f + 0.12f * float(std::max(0, 50 - standing(g.id))) / 50.f + 0.01f * float(playerTurfCount());
+    if (frand(0.f, 1.f) >= chance) return;
+    g_attack = Attack{};
+    g_attack.turf = mine[size_t(irand(int(mine.size())))];
+    g_attack.gang = g.id;
+    g_attack.raid = irand(3) != 0;
+    g_attack.size = g_attack.raid ? std::clamp(g.defenders / 2, 4, 8) : 3;
+    const int warn = kIntel[g_intel].warnSeconds;
+    const Turf& t = g_turfs[size_t(g_attack.turf)];
+    g_attack.startsAt = now() + uint64_t(warn) * 1000;
+    g_attack.phase = Attack::Warning;
+    if (warn > 0) {
+        g_attack.dot = addDotBlip(t.center, "blip_style_heat_vehicle", 1.3f);
+        if (g_intel >= 2)
+            notifyf("Intel: %s is coming for %s in %d min, %d of them (%s).", g.name.c_str(), t.name.c_str(), warn / 60,
+                    g_attack.size, g_attack.raid ? "a raid" : "a drive-by");
+        else
+            notifyf("Lookouts: trouble is coming to %s in a minute.", t.name.c_str());
+    }
+    logf("attack planned: %s on %s by %s, %d people, in %d s", g_attack.raid ? "raid" : "drive-by", t.name.c_str(),
+         g.name.c_str(), g_attack.size, warn);
+}
+
+// A spot on the turf's edge at street level, for an attacker to come in from. Worker fiber.
+bool attackSpot(const Turf& t, float refZ, Vector3* out) {
+    for (int tries = 0; tries < 16; ++tries) {
+        const float a = frand(0.f, 6.2831853f), r = t.radius + frand(5.f, 25.f);
+        Vector3 p = vec(t.center.x - std::sin(a) * r, t.center.y + std::cos(a) * r, refZ);
+        if (streetLevel(&p, refZ)) return *out = p, true;
+    }
+    return false;
+}
+
+void spawnAttacker() {
+    g_attack.spawning = true;
+    post([] {
+        const Gang* g = gangById(g_attack.gang);
+        if (g_attack.phase != Attack::Live || !g) return void(g_attack.spawning = false);
+        const Turf& t = g_turfs[size_t(g_attack.turf)];
+        Vector3 pos;
+        if (!attackSpot(t, coords(me()).z, &pos)) {
+            g_attack.nextSpawn = now() + 1000;
+            return void(g_attack.spawning = false);
+        }
+        Ped p;
+        if (makePed(g->models[size_t(irand(int(g->models.size())))], pos, headingTo(pos, t.center), &p)) {
+            if (g_attack.phase != Attack::Live) {
+                deleteEntity(p);
+                return void(g_attack.spawning = false);
+            }
+            setupDefender(p, *g, false);  // armed, aggressive, ignores events
+            TASK::TASK_WANDER_IN_AREA(p, t.center, t.radius * 0.4f, 1.f, 2.f, FALSE);
+            g_attack.people.push_back(p);
+            ++g_attack.spawned;
+        }
+        g_attack.nextSpawn = now() + 700;
+        g_attack.spawning = false;
+    });
+}
+
+void attackTick() {
+    const uint64_t t = now();
+    if (g_attack.phase == Attack::None) {
+        if (g_war.on || t < g_nextAttackRoll || t - g_lastAttackEnd < 5 * 60000 || playerTurfCount() == 0) return;
+        g_nextAttackRoll = t + 60000;
+        return planAttack();
+    }
+    Turf& turf = g_turfs[size_t(g_attack.turf)];
+    if (turf.owner != kPlayerId) {  // no longer yours (reset, edited): call it off
+        removeBlip(g_attack.dot);
+        for (const Ped& p : g_attack.people) g_bodies.push_back({p, now()});
+        g_attack = Attack{};
+        return;
+    }
+    const Gang* g = gangById(g_attack.gang);
+    const std::string who = g ? g->name : "A rival";
+    const Vector3 at = coords(me());
+    const float away = dist2d(at, turf.center);
+    if (g_attack.phase == Attack::Warning) {
+        if (t < g_attack.startsAt) return;
+        if (!g_attack.dot) g_attack.dot = addDotBlip(turf.center, "blip_style_heat_vehicle", 1.3f);
+        notifyf("%s %s %s!", who.c_str(), g_attack.raid ? "is raiding" : "does a drive-by on", turf.name.c_str());
+        g_attack.endsAt = t + (g_attack.raid ? 150000 : 60000);
+        g_attack.phase = away < 350.f ? Attack::Live : Attack::Away;
+        return;
+    }
+    if (g_attack.phase == Attack::Away) {
+        if (away < 300.f) {  // you came: it's fought out now
+            g_attack.phase = Attack::Live;
+            return;
+        }
+        if (t >= g_attack.endsAt) resolveAway();
+        return;
+    }
+    // Live.
+    if (away > 450.f && !g_attack.spawning) {  // you left: decided on strength
+        for (const Ped& p : g_attack.people) g_bodies.push_back({p, now()});
+        g_attack.people.clear();
+        g_attack.phase = Attack::Away;
+        g_attack.endsAt = std::max(g_attack.endsAt, t + 30000);
+        return;
+    }
+    if (kIntel[g_intel].warnSeconds > 0 && g_intel >= 3 && away < 200.f) holdPolice(true);
+    // count the fallen
+    int alive = 0;
+    for (const Ped& p : g_attack.people) {
+        if (!exists(p)) continue;
+        if (isKilled(p)) continue;
+        ++alive;
+    }
+    int down = 0;
+    for (const Ped& p : g_attack.people) down += exists(p) && isKilled(p);
+    if (down > g_attack.down) {
+        addCred(g_eco.killCred * (down - g_attack.down), "kill");
+        g_attack.down = down;
+    }
+    if (g_attack.spawned < g_attack.size && !g_attack.spawning && t >= g_attack.nextSpawn) spawnAttacker();
+    if (g_attack.spawned >= g_attack.size && alive == 0 && !g_attack.spawning) return endAttack(true);
+    // orders every 2 s: attackers go for the nearest of you, your crew and the guards; guards fight back
+    if (t >= g_attack.nextOrders) {
+        g_attack.nextOrders = t + 2000;
+        std::vector<Ped> ours;
+        if (away < 150.f && !isDead(me())) ours.push_back(me());
+        for (const CrewMember& c : g_crew)
+            if (c.deadAt == 0 && exists(c.ped)) ours.push_back(c.ped);
+        for (const Guard& gd : g_guards)
+            if (gd.ped.valid() && exists(gd.ped) && !isKilled(gd.ped)) ours.push_back(gd.ped);
+        for (const Ped& p : g_attack.people) {
+            if (!exists(p) || isKilled(p)) continue;
+            const Vector3 pp = coords(p);
+            Ped best;
+            float bd = 120.f;
+            for (const Ped& o : ours)
+                if (dist2d(pp, coords(o)) < bd) bd = dist2d(pp, coords(o)), best = o;
+            if (best.valid() && !vh::invoke<bool>(id::IS_PED_IN_COMBAT, p, best))
+                vh::invoke<void>(id::TASK_COMBAT_PED, p, best, 0u, 0, 0, 0);
+        }
+        for (const Guard& gd : g_guards) {
+            if (!gd.ped.valid() || !exists(gd.ped) || isKilled(gd.ped) || gd.turf != size_t(g_attack.turf)) continue;
+            const Vector3 gp = coords(gd.ped);
+            Ped best;
+            float bd = 90.f;
+            for (const Ped& p : g_attack.people)
+                if (exists(p) && !isKilled(p) && dist2d(gp, coords(p)) < bd) bd = dist2d(gp, coords(p)), best = p;
+            if (best.valid() && !vh::invoke<bool>(id::IS_PED_IN_COMBAT, gd.ped, best))
+                vh::invoke<void>(id::TASK_COMBAT_PED, gd.ped, best, 0u, 0, 0, 0);
+        }
+    }
+    // a raid takes the turf when its people hold it: nobody of yours standing in it, you not in it
+    if (g_attack.raid && alive > 0) {
+        bool defended = away < turf.radius + 30.f;
+        for (const Guard& gd : g_guards)
+            defended = defended || (gd.turf == size_t(g_attack.turf) && gd.ped.valid() && exists(gd.ped) && !isKilled(gd.ped));
+        if (defended) g_attack.holdSince = 0;
+        else if (!g_attack.holdSince) g_attack.holdSince = t;
+        if (g_attack.holdSince && t - g_attack.holdSince > 120000) return endAttack(false);
+    }
+    if (!g_attack.raid && t >= g_attack.endsAt) {  // the drive-by is over: they leave with what they got
+        if (alive > 0) endAttack(false);
+        else endAttack(true);
+    }
+}
+
+// The attack line on the HUD (when there's no war of yours).
+bool attackHud(char* a, size_t na, char* b, size_t nb) {
+    if (g_attack.phase == Attack::None || g_attack.turf < 0) return false;
+    const Turf& t = g_turfs[size_t(g_attack.turf)];
+    const Gang* g = gangById(g_attack.gang);
+    const uint64_t n = now();
+    if (g_attack.phase == Attack::Warning) {
+        if (kIntel[g_intel].warnSeconds == 0) return false;
+        const int s = int((g_attack.startsAt > n ? g_attack.startsAt - n : 0) / 1000);
+        snprintf(a, na, "%s: %s", t.name.c_str(), g_intel >= 2 && g ? (g->name + " coming").c_str() : "trouble coming");
+        snprintf(b, nb, "in %d:%02d  |  %.0f m away", s / 60, s % 60, dist2d(coords(me()), t.center));
+        return true;
+    }
+    snprintf(a, na, "%s: %s by %s", t.name.c_str(), g_attack.raid ? "raid" : "drive-by", g ? g->name.c_str() : "a rival");
+    if (g_attack.holdSince) {
+        const int s = std::max(0, 120 - int((n - g_attack.holdSince) / 1000));
+        snprintf(b, nb, "They hold it! Lost in %d:%02d  |  %.0f m away", s / 60, s % 60, dist2d(coords(me()), t.center));
+    } else {
+        snprintf(b, nb, "%d of them  |  %.0f m away", std::max(0, g_attack.size - g_attack.down), dist2d(coords(me()), t.center));
+    }
+    return true;
+}
+
 void dismissCrew() {
     for (Recruit& r : g_roster)
         if (r.post == "follow") r.post = "reserve", unspawn(r.id);
@@ -2219,6 +2529,7 @@ void keepCrewOurs() {
 // The crew you had: brought back a few seconds after the game is ready (a restart, a reload).
 void restoreCrew() {
     loadRoster();
+    loadIntel();
     ensureFollowers();
     if (followersPosted() > 0) notifyf("Your crew is back (%d)", std::min(followersPosted(), crewLimit()));
 }
@@ -2665,6 +2976,17 @@ std::vector<Item> menuItems(int here) {
     if (crewAlive() > 0)
         items.push_back(action("Send everyone home", "Everyone with you goes to reserve: no wages.", [] { dismissCrew(); }));
 
+    items.push_back(header("DEFENSE"));
+    items.push_back(info("Intel", kIntel[g_intel].name));
+    if (g_intel + 1 < kIntelCount) {
+        const IntelLevel& l = kIntel[g_intel + 1];
+        const bool open = rankIndex() >= l.rank;
+        items.push_back(action("Buy " + std::string(l.name), std::string(l.text) + " Costs " + money(l.cash) + " and " +
+                                   std::to_string(l.cred) + " street cred.",
+                               [] { buyIntel(g_intel + 1); },
+                               open ? money(l.cash) + " + " + std::to_string(l.cred) + " cred" : "at " + g_eco.ranks[size_t(l.rank)].name));
+    }
+
     items.push_back(header("RIVALS"));
     for (const Gang& g : g_gangs) {
         int held = 0;
@@ -2888,6 +3210,7 @@ void drawPanel(const char* title, const std::string& l1, const std::string& l2, 
     drawText(l2.c_str(), x + 0.011f, y + 0.058f, 0.018f, 0xF5EFFFC0, 0);
 }
 
+bool attackHud(char* a, size_t na, char* b, size_t nb);
 void drawHud(int here) {
     char a[160], b[160];
     if (g_war.on) {
@@ -2917,6 +3240,7 @@ void drawHud(int here) {
         drawPanel("VICE WARS", a, b, 0xFF4747FF);
         return;
     }
+    if (attackHud(a, sizeof(a), b, sizeof(b))) return drawPanel("UNDER ATTACK", a, b, 0xFF4747FF);
     if (here < 0) return;
     const Turf& t = g_turfs[size_t(here)];
     const bool mine = t.owner == kPlayerId;
@@ -3007,6 +3331,7 @@ void mainFiber() {
             policeTick();
             updateCrew();
             rosterTick();
+            attackTick();
             keepCrewOurs();
             clearBodies(false);
             saveBlipList();
