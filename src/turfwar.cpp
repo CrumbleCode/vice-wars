@@ -6,7 +6,6 @@
 //   - Every turf is a circle on the map in its owner's colour (a blip style), with a dot at its centre.
 //   - Takeover: inside a rival turf, start a war from the menu. Defenders spawn in waves and fight you; clear them
 //     all and the turf is yours. Dying or staying out of the turf too long loses the war.
-//   - Gang viewer (dev tool): spawns each gang model in front of you, to choose which fit which gang.
 //   - One key (F11 unless changed in TurfWar.ini) opens the menu: Up/Down, Enter, Backspace.
 //
 // Natives and how they are called follow Leonida Undead (ssyst3mfr/leonida-undead, MIT) and Kerosene (ACDevkit,
@@ -70,25 +69,6 @@ constexpr uint64_t DOES_BLIP_EXIST = 0xBF7F4C4E327D05E8ull;
 constexpr uint64_t REMOVE_BLIP = 0xB8555AB50D3C3625ull;          // (pointer to the blip cell)
 }  // namespace id
 
-// Every gang model the game has (ViceHook's spawn list, menu/spawnlist.h). The gang viewer walks through these.
-const char* const kGangModels[] = {
-    "g_f_m_cashcity_00", "g_f_m_fap_02", "g_f_m_finalchapter_00", "g_f_m_guardia_00", "g_f_m_kingfishers_00",
-    "g_f_m_koltandassoc_00", "g_f_m_m7mara_00", "g_f_m_polillanegra_00", "g_f_m_san4san_00", "g_m_m_cashcity_00",
-    "g_m_m_cmp_ccart_00", "g_m_m_cmp_ccart_grd_00", "g_m_m_cmp_chop_00", "g_m_m_cmp_chop_grd_00",
-    "g_m_m_cmp_cmush_00", "g_m_m_cmp_cmush_grd_00", "g_m_m_cmp_drgkp_grd_00", "g_m_m_cmp_ectsy_00",
-    "g_m_m_cmp_grlab_00", "g_m_m_cmp_indwg_00", "g_m_m_cmp_indwg_grd_00", "g_m_m_cmp_narbr_00",
-    "g_m_m_cmp_wpnex_00", "g_m_m_cmp_wpnex_grd_00", "g_m_m_coa_cartel_00", "g_m_m_fap_00", "g_m_m_fap_01",
-    "g_m_m_fap_02", "g_m_m_finalchapter_00", "g_m_m_finalchapter_grd_00", "g_m_m_finalchapter_ldr_00",
-    "g_m_m_fro_barbw_00", "g_m_m_fro_cigar_00", "g_m_m_fro_exotc_00", "g_m_m_fro_gasme_00", "g_m_m_guardia_00",
-    "g_m_m_guardia_grd_00", "g_m_m_guardia_ldr_00", "g_m_m_italian_mafia_00", "g_m_m_italian_mafia_01",
-    "g_m_m_italian_mafia_02", "g_m_m_kingfishers_00", "g_m_m_kingfishers_grd_00", "g_m_m_kingfishers_ldr_00",
-    "g_m_m_koltandassoc_00", "g_m_m_koltandassoc_grd_00", "g_m_m_koltandassoc_ldr_00", "g_m_m_m7mara_00",
-    "g_m_m_m7mara_01", "g_m_m_m7mara_grd_00", "g_m_m_m7mara_ldr_00", "g_m_m_penthouse_security_00",
-    "g_m_m_penthouse_security_01", "g_m_m_polillanegra_00", "g_m_m_polillanegra_01", "g_m_m_polillanegra_02",
-    "g_m_m_polillanegra_grd_00", "g_m_m_polillanegra_ldr_00", "g_m_m_san4san_00", "g_m_m_san4san_cooks_00",
-    "g_m_m_san4san_grd_00", "g_m_m_san4san_ldr_00",
-};
-constexpr int kGangModelCount = int(sizeof(kGangModels) / sizeof(kGangModels[0]));
 
 // ---- Files, log, time ---------------------------------------------------------------------------------------------
 std::wstring g_dir;      // the folder of the .asi (the mods folder)
@@ -470,7 +450,7 @@ void loadConfig() {
                    "; seconds you may be outside the turf before the war is lost\n"
                    "leave_seconds=20\n"
                    "[crew]\n"
-                   "; your recruits: ped models (comma separated; the menu's gang viewer shows them all), their weapon\n"
+                   "; your recruits: ped models (comma separated), their weapon\n"
                    "; (a key from gangs.txt's list) and a hard cap on its size (your rank sets the real size)\n"
                    "models=g_m_m_fap_00, g_m_m_fap_01, g_m_m_fap_02\n"
                    "weapon=0xA0F6D6A7\n"
@@ -507,7 +487,7 @@ const char* kDefaultGangs =
     "# blip_style_loot_objective pink, blip_style_objective pink, blip_style_store grey, blip_style_safehouse grey with a\n"
     "# house, blip_style_mission black. These draw no circle: enemy, cop, dead, investigation, neutral, radius,\n"
     "# search_area, wanted_area, mission_area, objective_area. Hovering shows the style's own name, not the gang's.\n"
-    "# Models: the gang viewer in the menu shows every g_m_* / g_f_* model. Weapons: 32-bit keys from ViceMenu's list\n"
+    "# Models: the game's g_m_* / g_f_* ped models. Weapons: 32-bit keys from ViceMenu's list\n"
     "# (0x63701876 Duke 1922 Pistol, 0xA0F6D6A7 Scorpio Nipper .38, 0xB0942FB7 Hawk & Little .38, 0x5875B5DC Klose K17,\n"
     "# 0x9B877501 Vom Feuer VF5 SMG, 0x42A2194A Schlamm DW-9 SMG, 0xF6A49C8C Shrewsbury Hobo Shotgun,\n"
     "# 0xDD26FA33 Mason & Keen Shortstraw, 0xA4C51AAE Girardi Super400, 0x5DD5E66D Kozlov KZ-59,\n"
@@ -816,52 +796,6 @@ int playerTurfCount() {
 // ---- Worker jobs (code that waits runs on the worker fiber) ------------------------------------------------------
 std::deque<std::function<void()>> g_jobs;
 void post(std::function<void()> job) { g_jobs.push_back(std::move(job)); }
-
-// ---- Gang viewer --------------------------------------------------------------------------------------------------
-Ped g_viewerPed;
-int g_viewerIndex = -1;
-bool g_viewerBusy = false;
-std::string g_viewerNote;
-
-void viewerSpawn(const std::string& model);
-void viewerShow(int index) {
-    if (g_viewerBusy) return;
-    g_viewerIndex = (index % kGangModelCount + kGangModelCount) % kGangModelCount;
-    viewerSpawn(kGangModels[g_viewerIndex]);
-}
-
-// Puts a ped of this model 4 m in front of you, facing you (replacing the last one).
-void viewerSpawn(const std::string& model) {
-    if (g_viewerBusy) return;
-    g_viewerBusy = true;
-    post([model] {
-        if (g_viewerPed.valid()) deleteEntity(g_viewerPed), g_viewerPed = Entity{};
-        const Ped p = me();
-        const Vector3 at = coords(p);
-        const float h = heading(p);
-        Vector3 pos = vec(at.x - std::sin(h) * 4.f, at.y + std::cos(h) * 4.f, at.z);
-        float gz;
-        if (groundZ(pos.x, pos.y, at.z + 5.f, &gz) && std::fabs(gz - at.z) < 5.f) pos.z = gz;
-        Ped made;
-        if (makePed(model, pos, h + 3.14159265f, &made)) {
-            vh::invoke<void>(id::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, made, TRUE);  // stands still, doesn't flee
-            g_viewerPed = made;
-            g_viewerNote = "";
-            logf("viewer: %s", model.c_str());
-        } else {
-            g_viewerNote = " (not spawned)";
-        }
-        g_viewerBusy = false;
-    });
-}
-
-void viewerRemove() {
-    post([] {
-        if (g_viewerPed.valid()) deleteEntity(g_viewerPed);
-        g_viewerPed = Entity{};
-        g_viewerIndex = -1;
-    });
-}
 
 // ---- Crew data (the logic is after the war code) ------------------------------------------------------------------
 struct CrewMember {
@@ -2149,15 +2083,6 @@ std::vector<Item> menuItems(int here) {
         items.push_back(action(g.name, desc + " Enter: their page.", [index] { g_gangPage = index; },
                                std::to_string(held) + " turfs"));
     }
-
-    items.push_back(header("GANG VIEWER"));
-    const std::string shown = g_viewerIndex >= 0 ? std::to_string(g_viewerIndex + 1) + "/" + std::to_string(kGangModelCount) : "";
-    items.push_back(action("Next gang model", "Spawns the next of the game's gang models in front of you.",
-                           [] { viewerShow(g_viewerIndex + 1); }, shown));
-    items.push_back(action("Previous gang model", "Spawns the previous gang model.", [] { viewerShow(g_viewerIndex - 1); }));
-    if (g_viewerIndex >= 0)
-        items.push_back(info(std::string(kGangModels[g_viewerIndex]) + g_viewerNote));
-    items.push_back(action("Remove the model", "Deletes the ped the viewer spawned.", [] { viewerRemove(); }));
 
     items.push_back(header("TURFS"));
     items.push_back(action("Add turf here", "Adds a 50 m turf where you stand to turfs.txt. Rename it there.",
