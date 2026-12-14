@@ -431,7 +431,7 @@ struct Config {
     int maxAlive = 4;
     float leaveSeconds = 20.f;
     std::string playerGang = "Your Crew";
-    std::string playerStyle = "blip_style_friendly";
+    std::string playerStyle = "blip_style_companion";
     std::vector<std::string> crewModels{"g_m_m_fap_00", "g_m_m_fap_01", "g_m_m_fap_02"};
     uint32_t crewWeapon = 0xA0F6D6A7;  // Scorpio Nipper .38
     int crewMax = 7;  // hard cap; your rank sets the real crew size
@@ -457,7 +457,7 @@ void loadConfig() {
                    "[player]\n"
                    "; your gang's name and its colour on the map (a blip style, see gangs.txt)\n"
                    "name=Your Crew\n"
-                   "style=blip_style_friendly\n"
+                   "style=blip_style_companion\n"
                    "[war]\n"
                    "; 1 = no police while a turf war is on (your wanted level is cleared when it starts)\n"
                    "no_police=1\n"
@@ -480,7 +480,7 @@ void loadConfig() {
     }
     g_cfg.menuKey = int(GetPrivateProfileIntW(L"keys", L"menu", VK_F11, ini.c_str()));
     g_cfg.playerGang = iniString(ini, L"player", L"name", "Your Crew");
-    g_cfg.playerStyle = iniString(ini, L"player", L"style", "blip_style_friendly");
+    g_cfg.playerStyle = iniString(ini, L"player", L"style", "blip_style_companion");
     g_cfg.warNoPolice = GetPrivateProfileIntW(L"war", L"no_police", 1, ini.c_str()) != 0;
     g_cfg.policeAfter = std::clamp(int(GetPrivateProfileIntW(L"war", L"police_after", 2, ini.c_str())), 0, 5);
     g_cfg.maxAlive = std::clamp(int(GetPrivateProfileIntW(L"war", L"max_alive", 4, ini.c_str())), 1, 12);
@@ -500,9 +500,11 @@ void loadConfig() {
 const char* kDefaultGangs =
     "# Vice Wars gangs, one per line:\n"
     "#   id | name | map colour (blip style) | ped models, comma separated | weapons, comma separated | defenders\n"
-    "# Blip styles and their colours (as the game's blip data has them, from Kerosene): blip_style_friendly light blue,\n"
-    "# blip_style_cop dark blue, blip_style_enemy dark red, blip_style_companion teal, blip_style_dead black,\n"
-    "# blip_style_investigation grey, blip_style_objective pink, blip_style_activity lavender, blip_style_store white.\n"
+    "# Map circle styles, as seen in game (map style test, 2026-12-14): blip_style_companion teal, blip_style_friendly\n"
+    "# light blue, blip_style_activity blue, blip_style_objective_minor lavender, blip_style_area pink,\n"
+    "# blip_style_loot_objective pink, blip_style_objective pink, blip_style_store grey, blip_style_safehouse grey with a\n"
+    "# house, blip_style_mission black. These draw no circle: enemy, cop, dead, investigation, neutral, radius,\n"
+    "# search_area, wanted_area, mission_area, objective_area. Hovering shows the style's own name, not the gang's.\n"
     "# Models: the gang viewer in the menu shows every g_m_* / g_f_* model. Weapons: 32-bit keys from ViceMenu's list\n"
     "# (0x63701876 Duke 1922 Pistol, 0xA0F6D6A7 Scorpio Nipper .38, 0xB0942FB7 Hawk & Little .38, 0x5875B5DC Klose K17,\n"
     "# 0x9B877501 Vom Feuer VF5 SMG, 0x42A2194A Schlamm DW-9 SMG, 0xF6A49C8C Shrewsbury Hobo Shotgun,\n"
@@ -510,11 +512,11 @@ const char* kDefaultGangs =
     "# 0x298D4E30 Duke 556 Assault Rifle, 0x29E48687 Baseball Bat).\n"
     "# Defenders: how many fight for a turf of this gang in a takeover.\n"
     "# Each gang's boss, lieutenants, personality, member names and lines are in gangs\\<id>.ini.\n"
-    "lowtide | Low Tide Boys | blip_style_enemy | g_m_m_cashcity_00, g_f_m_cashcity_00 | 0xA0F6D6A7, 0x9B877501, 0xF6A49C8C | 8\n"
-    "manglares | Los Manglares | blip_style_objective | g_m_m_polillanegra_00, g_m_m_polillanegra_01, g_m_m_polillanegra_02, g_f_m_polillanegra_00 | 0x63701876, 0x9B877501, 0x5DD5E66D | 10\n"
-    "gatorroad | Gator Road MC | blip_style_dead | g_m_m_kingfishers_00, g_f_m_kingfishers_00 | 0xF6A49C8C, 0xDD26FA33, 0x29E48687 | 10\n"
+    "lowtide | Low Tide Boys | blip_style_area | g_m_m_cashcity_00, g_f_m_cashcity_00 | 0xA0F6D6A7, 0x9B877501, 0xF6A49C8C | 8\n"
+    "manglares | Los Manglares | blip_style_objective_minor | g_m_m_polillanegra_00, g_m_m_polillanegra_01, g_m_m_polillanegra_02, g_f_m_polillanegra_00 | 0x63701876, 0x9B877501, 0x5DD5E66D | 10\n"
+    "gatorroad | Gator Road MC | blip_style_mission | g_m_m_kingfishers_00, g_f_m_kingfishers_00 | 0xF6A49C8C, 0xDD26FA33, 0x29E48687 | 10\n"
     "bellacqua | The Bellacqua Family | blip_style_store | g_m_m_italian_mafia_00, g_m_m_italian_mafia_01, g_m_m_italian_mafia_02 | 0xB0942FB7, 0xA4C51AAE, 0x298D4E30 | 12\n"
-    "sangre | Sangre Azul | blip_style_cop | g_m_m_coa_cartel_00, g_m_m_guardia_00, g_f_m_guardia_00 | 0x5DD5E66D, 0x298D4E30, 0x42A2194A | 14\n";
+    "sangre | Sangre Azul | blip_style_activity | g_m_m_coa_cartel_00, g_m_m_guardia_00, g_f_m_guardia_00 | 0x5DD5E66D, 0x298D4E30, 0x42A2194A | 14\n";
 
 // Default profiles, written to TurfWar\gangs\<id>.ini when missing. Invented characters. Lines: several per key,
 // separated by "|"; {turf} is the turf, {you} your gang.
