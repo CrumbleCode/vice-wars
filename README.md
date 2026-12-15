@@ -61,8 +61,8 @@ Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early devel
     <td width="50%"><img src="docs/screenshots/building.jpg" alt="The list of base pieces, from sandbags to an army gate, with the crew standing by"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/screenshots/product.jpg" alt="A grow house on a turf: potted plants put down one by one, with what they make and how much rivals want them"></td>
-    <td width="50%"><img src="docs/screenshots/dealer.jpg" alt="Buying a shotgun from a crew member who is a gun collector"></td>
+    <td width="50%"><img src="docs/screenshots/growhouse.jpg" alt="A grow house on a turf: potted plants put down one by one, with what they make and how much rivals want them"></td>
+    <td width="50%"><img src="docs/screenshots/product.jpg" alt="Buying a shotgun from a crew member who is a gun collector"></td>
   </tr>
 </table>
 
