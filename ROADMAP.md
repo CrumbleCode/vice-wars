@@ -30,27 +30,27 @@ Build chain, load, notification, a turf circle on the map, overlay.
 - Personality changes how a gang fights; a named lieutenant in each takeover; the boss talks to you.
 - A RIVALS section in the menu.
 
-## Milestone 3c: a world that reacts (0.4.0-dev, built)
+## Milestone 3c: a world that reacts (0.4.0, released)
 - Sentries on rival turfs; hurting one, running one over or shooting near them starts the war.
 - Standing with every gang (attacks and takeovers cost it, time heals it); at war, sentries shoot on sight.
 - Gang pages in the menu: standing, boss, lieutenants, turfs, story.
 - Turf map in the menu, in our own colours, over a ground survey the mod makes as you explore.
 - Smarter spawns: ahead of you, at street level, out of sight; one lieutenant per war.
 
-## Milestone 3d: the crew as a roster (0.4.0-dev, built)
+## Milestone 3d: the crew as a roster (0.4.0, released)
 - Members as individuals: name, tier (Rookie to Made Man), trait, level, XP, kills, wars, promotion from level 5.
 - Hiring by tier, unlocked by rank; armory (12 weapons, 4 vests) per member; a standard kit set with street cred.
 - Orders: with you (wage), home (reserve), guard a turf (no wage, up to 3); hospital instead of death; crew looks.
 
-## Milestone 4: pushback (0.4.0 in part, the rest in 0.5.0-dev: built, to be tested in game)
+## Milestone 4: pushback (0.5.0, released)
 - Counter-attacks on held turfs, more of them the worse your standing and the more turfs you hold (0.4.0). Standing
   does the job of heat: there's no second number.
 - Intel that warns you, a blinking dot on the map, no income during an attack (0.4.0).
 - Defend in person with your crew, or your guards fight it out.
 - Real drive-bys: a car with shooters that comes past and gets away unless you stop it.
-- Three waves per takeover, the last with a lieutenant; defenders scaled to your crew.
+- Three waves per takeover, the last with a lieutenant; strength per gang, scaled to your crew.
 - A cooldown per turf after a lost war, and a quiet spell after a won one.
-- To check in game: which way of shooting from a car works, whether the cars find the road and the exit.
+- Still to check in game: the crew's new way of fighting, the biggest wars and raids, cars at turfs without a road.
 
 ## Milestone 5: gang building (the unlock board)
 - An unlock board with five branches (crew, arsenal, rides, turf, style): order inside a branch, free choice across
@@ -59,7 +59,7 @@ Build chain, load, notification, a turf circle on the map, overlay.
 - Gang vehicles (street car, SUV, armored van), bought, and parked at a turf of yours where they stay.
 - Turf businesses: a drug lab and other rackets that earn money (and draw raids).
 - Base building at your turfs.
-- Turf upgrades: fronts (+income), guard levels.
+- Turf upgrades: fronts (+income), guard levels. Not for safe turfs (your home).
 - Customization: gang name from the menu, tags, car paint; rename members, pick their role.
 - In-game turf editor: draw, move, rename and delete turfs; turn regions on or off.
 - Sliders for pacing and difficulty (income, wages, counter-attacks, defenders, police).

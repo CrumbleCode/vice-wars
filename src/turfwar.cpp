@@ -31,7 +31,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.5.0-dev";
+constexpr const char* kVersion = "0.5.0";
 
 // ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
 namespace id {
@@ -448,7 +448,7 @@ void loadConfig() {
                    "no_police=1\n"
                    "; stars you get a few seconds after a war you survive: the police come to look (0 = none)\n"
                    "police_after=2\n"
-                   "; defenders alive at once\n"
+                   "; defenders alive at once; 4 leaves each gang its own number (at_once in gangs\\<gang>.ini), 5 adds one to all\n"
                    "max_alive=4\n"
                    "; seconds you may be outside the turf before the war is lost\n"
                    "leave_seconds=20\n"
@@ -583,13 +583,14 @@ const DefaultProfile kDefaultProfiles[] = {
 // Positions from "GTA VI Landmarks Data" (CC BY 4.0, gtadb.org and contributors, via Kerosene's
 // data/locations.txt): Key Lento's places grouped into blocks, and Vice City's district centres. Approximate.
 const char* kDefaultTurfs =
-    "# Vice Wars turfs, one per line:   name | x, y | radius in metres | gang id of its first owner\n"
+    "# Vice Wars turfs, one per line:   name | x, y | radius in metres | gang id of its first owner | safe (optional)\n"
     "# Owner \"player\" is a turf of yours. The menu's \"Add turf here\" appends one where you stand.\n"
+    "# \"safe\": never attacked or fought over, earns a third (economy.ini, safe_percent). For places where the game itself\n"
+    "# allows no violence, like around your home at the start.\n"
     "# Who owns a turf now is kept in save.ini (the menu's \"Reset all turfs\" goes back to this file).\n"
     "#\n"
     "# Key Lento: small blocks, for testing\n"
-    "Home Block | -2320, -5520 | 55 | player\n"
-    "Bert's Block | -2210, -5455 | 45 | lowtide\n"
+    "Home Block | -2320, -5520 | 55 | player | safe\n"
     "Anchor Corner | -2215, -5240 | 55 | lowtide\n"
     "Supermarket Row | -2035, -5350 | 55 | gatorroad\n"
     "Firehouse Lane | -1985, -5205 | 45 | gatorroad\n"
@@ -628,6 +629,7 @@ struct Gang {
     std::vector<std::string> models;
     std::vector<uint32_t> weapons;
     int defenders = 8;
+    int warMin = 7, warMax = 8, atOnce = 4, raid = 4;  // soldiers in a war (small crew - big crew), up at a time, in a raid
     // profile (gangs\<id>.ini)
     Personality personality = Personality::Aggressive;
     std::string bio, bossNick;
@@ -644,6 +646,7 @@ struct Turf {
     std::string firstOwner, owner;
     int areaBlip = 0, dotBlip = 0;
     float stash = 0.f;  // income waiting to be collected (your turfs)
+    bool safe = false;  // the game allows no violence there: never attacked, no guards, earns less, no upgrades later
 };
 
 std::vector<Gang> g_gangs;
@@ -681,6 +684,31 @@ const char* defaultCars(const std::string& gang) {
     return "primo, stanier";
 }
 
+// How many a gang sends: [gang] war=10-16 (or one number), at_once=5, raid=7 in gangs/<id>.ini. Without those: the numbers
+// below for the five gangs (unless gangs.txt was given another number of defenders), else from the defenders.
+void loadStrength(Gang& g, const std::wstring& ini) {
+    g.warMax = g.defenders, g.warMin = std::min(g.defenders, 7);
+    g.raid = std::clamp(g.defenders / 2, 4, 8);
+    static const struct {
+        const char* id;
+        int defenders, warMin, warMax, atOnce, raid;
+    } kStrength[] = {{"lowtide", 8, 8, 8, 4, 5},
+                     {"manglares", 10, 10, 16, 5, 7},
+                     {"gatorroad", 10, 10, 16, 6, 8},
+                     {"bellacqua", 12, 20, 20, 7, 12},
+                     {"sangre", 14, 20, 27, 8, 15}};
+    for (const auto& k : kStrength)
+        if (g.id == k.id && g.defenders == k.defenders)
+            g.warMin = k.warMin, g.warMax = k.warMax, g.atOnce = k.atOnce, g.raid = k.raid;
+    int lo = 0, hi = 0;
+    const int n = sscanf(iniString(ini, L"gang", L"war", "").c_str(), "%d - %d", &lo, &hi);
+    if (n >= 1 && lo > 0) g.warMin = lo, g.warMax = n == 2 ? std::max(lo, hi) : lo;
+    g.warMin = std::clamp(g.warMin, 1, 60), g.warMax = std::clamp(g.warMax, g.warMin, 60);
+    g.atOnce = std::clamp(atoi(iniString(ini, L"gang", L"at_once", std::to_string(g.atOnce).c_str()).c_str()), 1, 12);
+    g.raid = std::clamp(atoi(iniString(ini, L"gang", L"raid", std::to_string(g.raid).c_str()).c_str()), 1, 30);
+    logf("gang %s sends %d-%d to a war, %d at once, %d to a raid", g.id.c_str(), g.warMin, g.warMax, g.atOnce, g.raid);
+}
+
 void loadProfile(Gang& g) {
     CreateDirectoryW((g_dataDir + L"\\gangs").c_str(), nullptr);
     const std::wstring ini = g_dataDir + L"\\gangs\\" + widen(g.id) + L".ini";
@@ -689,6 +717,7 @@ void loadProfile(Gang& g) {
     const std::string pers = iniString(ini, L"gang", L"personality", "aggressive");
     for (int i = 0; i < 5; ++i)
         if (pers == kPersonalityNames[i]) g.personality = Personality(i);
+    loadStrength(g, ini);
     g.bio = iniString(ini, L"gang", L"bio", "");
     g.cars = splitTrim(iniString(ini, L"gang", L"cars", defaultCars(g.id)), ',');  // optional: vehicle model names
     g.boss.name = iniString(ini, L"boss", L"name", "");
@@ -754,9 +783,46 @@ void loadGangs() {
     }
 }
 
+// A turfs.txt from 0.4.0 or older: your home becomes safe and Bert's Block goes (the game allows no violence in either).
+// Only lines nobody changed; the old file is kept as turfs.txt.0.4.0.bak.
+void updateTurfsFile(const std::wstring& path) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return;
+    std::string text;
+    char buf[4096];
+    for (size_t n; (n = fread(buf, 1, sizeof(buf), f)) > 0;) text.append(buf, n);
+    fclose(f);
+    std::string out;
+    bool changed = false;
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        end = end == std::string::npos ? text.size() : end + 1;
+        const std::string line = text.substr(at, end - at);
+        const size_t last = line.find_last_not_of("\r\n \t");
+        const std::string body = last == std::string::npos ? "" : line.substr(0, last + 1);
+        at = end;
+        if (body == "Bert's Block | -2210, -5455 | 45 | lowtide") {
+            changed = true;
+        } else if (body == "Home Block | -2320, -5520 | 55 | player") {
+            out += body + " | safe" + line.substr(last + 1);
+            changed = true;
+        } else {
+            out += line;
+        }
+    }
+    if (!changed) return;
+    if (!CopyFileW(path.c_str(), (path + L".0.4.0.bak").c_str(), FALSE)) return logf("turfs.txt: no backup, not updated");
+    if (FILE* w = _wfopen(path.c_str(), L"wb")) {
+        fwrite(out.data(), 1, out.size(), w);
+        fclose(w);
+        logf("turfs.txt updated: Home Block is safe, Bert's Block is gone (old file: turfs.txt.0.4.0.bak)");
+    }
+}
+
 void loadTurfs() {
     const std::wstring path = g_dataDir + L"\\turfs.txt";
     writeIfMissing(path, kDefaultTurfs);
+    updateTurfsFile(path);
     g_turfs.clear();
     const std::wstring save = g_dataDir + L"\\save.ini";
     for (const std::string& l : readLines(path)) {
@@ -771,7 +837,9 @@ void loadTurfs() {
         t.center = vec(x, y, 10.f);
         t.radius = std::clamp(float(atof(f[2].c_str())), 15.f, 2000.f);
         t.firstOwner = f[3];
+        t.safe = f.size() > 4 && f[4] == "safe";
         t.owner = iniString(save, L"owners", widen(t.name).c_str(), t.firstOwner.c_str());
+        if (t.safe && t.firstOwner == kPlayerId) t.owner = kPlayerId;  // lost before it was made safe: yours again
         if (t.owner != kPlayerId && !gangById(t.owner)) logf("turf %s: unknown owner %s", t.name.c_str(), t.owner.c_str());
         g_turfs.push_back(t);
     }
@@ -794,6 +862,34 @@ void showAllTurfs() {
     logf("turfs on the map: %zu", g_turfs.size());
 }
 
+// The game drops blips now and then (seen after a respawn, test 037: every turf gone from the map). Every few seconds the
+// ones that are gone are drawn again. A handle that now sits somewhere else belongs to the game: forgotten, not removed.
+void keepTurfsShown() {
+    static uint64_t next = 0;
+    if (now() < next) return;
+    next = now() + 3000;
+    static int readable = -1;  // does this game tell where a round area is? asked once, of one that surely exists
+    int redrawn = 0;
+    for (Turf& t : g_turfs) {
+        if (!t.areaBlip) continue;  // refused when made: no use asking every time
+        const bool exists = vh::invoke<bool>(id::DOES_BLIP_EXIST, t.areaBlip);
+        const bool inPlace = dist2d(HUD::GET_BLIP_COORDS(t.areaBlip), t.center) < 5.f;
+        if (readable < 0 && exists) {
+            readable = inPlace;
+            logf("turf circles: position %s", readable ? "readable" : "not readable");
+        }
+        if (readable == 1 ? inPlace : exists) continue;
+        g_liveBlips.erase(std::remove(g_liveBlips.begin(), g_liveBlips.end(), t.areaBlip), g_liveBlips.end());
+        g_blipsDirty = true;
+        const int old = t.areaBlip;
+        t.areaBlip = 0;
+        showTurf(t);
+        if (!t.areaBlip) t.areaBlip = old;  // not now: try again next time
+        else ++redrawn;
+    }
+    if (redrawn) logf("turf circles were gone from the map: %d drawn again", redrawn);
+}
+
 void hideAllTurfs() {
     for (Turf& t : g_turfs) removeBlip(t.areaBlip), removeBlip(t.dotBlip);
 }
@@ -812,6 +908,23 @@ int playerTurfCount() {
     int n = 0;
     for (const Turf& t : g_turfs) n += t.owner == kPlayerId;
     return n;
+}
+
+int openTurfCount() {  // yours that can be attacked
+    int n = 0;
+    for (const Turf& t : g_turfs) n += t.owner == kPlayerId && !t.safe;
+    return n;
+}
+
+bool guardable(const std::string& name) {  // a turf that exists and can be attacked
+    for (const Turf& t : g_turfs)
+        if (t.name == name) return !t.safe;
+    return false;
+}
+bool safeTurf(const std::string& name) {
+    for (const Turf& t : g_turfs)
+        if (t.name == name) return t.safe;
+    return false;
 }
 
 // ---- Worker jobs (code that waits runs on the worker fiber) ------------------------------------------------------
@@ -874,7 +987,9 @@ const char* kDefaultEconomy =
     "[turfs]\n"
     "; $ per real minute per turf you hold; the stash keeps at most this many minutes of it until you collect\n"
     "income=15\n"
-    "stash_minutes=40\n";
+    "stash_minutes=40\n"
+    "; a safe turf (your home) earns this much of it, in percent\n"
+    "safe_percent=33\n";
 
 struct Rank {
     std::string name;
@@ -886,7 +1001,7 @@ struct Economy {
     int startCash = 500, rookieCost = 300, rookieWage = 2;
     int warCred = 20, warCredPerDefender = 2, killCred = 1, lootPerDefender = 100;
     std::vector<int> firstWarsBonus;
-    float turfIncome = 15.f, stashMinutes = 40.f;
+    float turfIncome = 15.f, stashMinutes = 40.f, safeShare = 0.33f;
 } g_eco;
 
 struct Bank {
@@ -921,6 +1036,7 @@ void loadEconomy() {
     g_eco.lootPerDefender = iniInt(ini, L"rewards", L"loot_per_defender", 100);
     g_eco.turfIncome = float(iniInt(ini, L"turfs", L"income", 15));
     g_eco.stashMinutes = float(iniInt(ini, L"turfs", L"stash_minutes", 40));
+    g_eco.safeShare = float(std::clamp(iniInt(ini, L"turfs", L"safe_percent", 33), 0, 100)) / 100.f;
     logf("economy: %zu ranks, rookie $%d + $%d/min, turf $%.0f/min (stash %.0f min)", g_eco.ranks.size(),
          g_eco.rookieCost, g_eco.rookieWage, g_eco.turfIncome, g_eco.stashMinutes);
 }
@@ -1019,6 +1135,7 @@ int wagesPerMinute() { return crewWages(); }
 void dismissWeakest();  // crew code, later in the file
 int crewWages();
 void creditKill(const Ped& victim);
+int g_crewKills = 0;  // this war or attack: went down with a hit by your crew
 void rosterWarEnd(bool won, int killed);
 
 // Called every tick with the time since the last one. Income piles up in each of your turfs' stash; wages are paid
@@ -1030,8 +1147,10 @@ void economyTick(double seconds, int here) {
     const float perSecond = g_eco.turfIncome / 60.f;
     for (Turf& t : g_turfs)
         if (t.owner == kPlayerId)
-            if (!underAttack(int(&t - g_turfs.data())))  // no income while it's attacked
-                t.stash = std::min(t.stash + perSecond * float(seconds), g_eco.turfIncome * g_eco.stashMinutes);
+            if (!underAttack(int(&t - g_turfs.data()))) {  // no income while it's attacked
+                const float share = t.safe ? g_eco.safeShare : 1.f;
+                t.stash = std::min(t.stash + perSecond * share * float(seconds), g_eco.turfIncome * share * g_eco.stashMinutes);
+            }
     if (here >= 0) {  // collect: stand in one of your turfs
         Turf& t = g_turfs[size_t(here)];
         if (t.owner == kPlayerId && t.stash >= 1.f) {
@@ -1083,6 +1202,7 @@ struct War {
     bool spawning = false;
     int savedMaxWanted = -1;
     std::vector<Defender> defenders;
+    int maxAlive = 4;  // at once
 } g_war;
 
 std::vector<std::pair<Ped, uint64_t>> g_bodies;  // dead defenders, deleted a while after the war
@@ -1140,6 +1260,7 @@ void setupDefender(const Ped& p, const Gang& g, bool lieutenant) {
     vh::invoke<void>(id::SET_PED_COMBAT_ATTRIBUTES, p, 43, TRUE);  // never flee from combat (Leonida Undead)
     vh::invoke<void>(id::SET_PED_COMBAT_ATTRIBUTES, p, 46, TRUE);  // always fights (Kerosene)
     vh::invoke<void>(id::SET_PED_FLEE_ATTRIBUTES, p, 0, FALSE);
+    if (g_cfg.warNoPolice) LAW::_SET_PED_LAW_BEHAVIOUR(p, 0);  // as for the crew: the police leave them be
     vh::invoke<void>(id::TASK_COMBAT_PED, p, me(), 0u, 0, 0, 0);
 }
 
@@ -1230,8 +1351,33 @@ void holdPolice(bool on) {
         PLAYER::SET_POLICE_IGNORE_PLAYER(p, FALSE);
     }
 }
+// The same while a turf of yours is attacked and for a while after (the last shots are still being reported). A war that
+// starts in the middle takes the hold over, with the wanted limit to put back after it.
+bool g_attackHold = false;
+int g_attackMaxWanted = -1;
+uint64_t g_attackCalmUntil = 0;
+void holdForAttack(bool live) {
+    const uint64_t t = now();
+    if (live) g_attackCalmUntil = t + 15000;
+    const bool want = g_cfg.warNoPolice && !g_war.on && t < g_attackCalmUntil;
+    static uint64_t next = 0;
+    if (want) {
+        if (!g_attackHold) {
+            g_attackHold = true, next = 0;
+            g_attackMaxWanted = vh::invoke<int>(id::GET_MAX_WANTED_LEVEL);
+            vh::invoke<void>(id::SET_MAX_WANTED_LEVEL, 0);
+            logf("police held off during the attack (max wanted was %d)", g_attackMaxWanted);
+        }
+        if (t >= next) next = t + 500, holdPolice(true);
+    } else if (g_attackHold) {
+        g_attackHold = false;
+        if (g_attackMaxWanted >= 0) vh::invoke<void>(id::SET_MAX_WANTED_LEVEL, g_attackMaxWanted);
+        holdPolice(false);
+        logf("police back");
+    }
+}
 void policeTick() {
-    if (!g_policeAt || now() < g_policeAt) return;
+    if (!g_policeAt || now() < g_policeAt || g_attackHold) return;
     g_policeAt = 0;
     if (g_war.on || isDead(me())) return;
     PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL(me(), g_cfg.policeAfter);
@@ -1250,6 +1396,20 @@ void changeStanding(const std::string& gang, int delta, const char* why) {
         else notifyf("%s: %s.", g->name.c_str(), standingName(after));
     }
 }
+
+// How many come, between the gang's fewest and most: the most with a crew of three at rank 4 (or more
+// of either), the fewest when you are on your own at the start.
+int expectedForce(const Gang& g) {
+    if (!g_cfg.scaleToCrew) return g.warMax;
+    const float t = std::clamp(float(2 * crewAlive() + rankIndex()) / 10.f, 0.f, 1.f);
+    return g.warMin + int(std::lround(t * float(g.warMax - g.warMin)));
+}
+int atOnce(const Gang& g) { return std::clamp(g.atOnce + g_cfg.maxAlive - 4, 1, 12); }  // max_alive moves all gangs
+const char* forceName(const Gang& g) {
+    const int f = g.warMax;
+    return f <= 8 ? "small" : f <= 16 ? "average" : f <= 20 ? "strong" : "an army";
+}
+bool orderFight(const Ped& p, const Ped& target);  // below, with the attacks
 
 // Sentries: a few of the owner's soldiers hanging around a rival turf you come near. They leave you alone until you
 // start something (shoot at or near them, hit one, run one over); then the war for that turf starts and they fight in
@@ -1272,24 +1432,25 @@ void startWar(int turfIndex) {
     Turf& t = g_turfs[size_t(turfIndex)];
     const Gang* g = gangById(t.owner);
     if (!g) return notifyf("Vice Wars: %s has no known gang", t.name.c_str());
+    if (t.safe) return notifyf("Nobody fights over %s.", t.name.c_str());
     if (const int wait = warWait(turfIndex))
         return notifyf("They're all over %s after the last fight. Give it %d:%02d.", t.name.c_str(), wait / 60, wait % 60);
     g_war = War{};
     g_war.on = true;
+    g_crewKills = 0;
     g_war.turf = turfIndex;
     g_war.gang = g->id;
     g_war.mood = g->personality == Personality::Unpredictable ? Personality(irand(4)) : g->personality;
-    int extra = 0;
     switch (g_war.mood) {
         case Personality::Aggressive: g_war.spawnMs = 900, g_war.accuracy = 45; break;    // fast and trigger-happy
-        case Personality::Territorial: extra = 3; break;                                   // everybody turns out
+        case Personality::Territorial: g_war.spawnMs = 1000; break;                       // quick to turn out
         case Personality::Business: g_war.health = 300, g_war.accuracy = 50; break;        // fewer, better paid
-        case Personality::Expansive: extra = 1, g_war.spawnMs = 1200; break;
+        case Personality::Expansive: g_war.spawnMs = 1200; break;
         default: break;
     }
-    const int full = g->defenders + extra;
-    g_war.total = g_war.toSpawn =
-        g_cfg.scaleToCrew ? std::min(full, std::max(7, 6 + 2 * crewAlive() + rankIndex())) : full;
+    const int full = g->warMax;
+    g_war.total = g_war.toSpawn = expectedForce(*g);
+    g_war.maxAlive = atOnce(*g);
     changeStanding(g->id, -10, "attacked");
     if (g_sentryTurf == turfIndex) {  // the sentries are its first defenders
         for (const Ped& s : g_sentries) {
@@ -1302,6 +1463,7 @@ void startWar(int turfIndex) {
                 ++g_war.killed;
                 addCred(g_eco.killCred, "kill");
             } else {
+                TASK::CLEAR_PED_TASKS(s, FALSE, FALSE);  // done strolling
                 setupDefender(s, *g, false);
                 d.blip = addPedBlip(s);
                 d.nextTask = now() + 2500;
@@ -1318,7 +1480,8 @@ void startWar(int turfIndex) {
     g_war.startedAt = now();
     g_war.nextSpawn = now() + 1500;
     if (g_cfg.warNoPolice) {
-        g_war.savedMaxWanted = vh::invoke<int>(id::GET_MAX_WANTED_LEVEL);
+        g_war.savedMaxWanted = g_attackHold ? g_attackMaxWanted : vh::invoke<int>(id::GET_MAX_WANTED_LEVEL);
+        g_attackHold = false, g_attackCalmUntil = 0;
         vh::invoke<void>(id::SET_MAX_WANTED_LEVEL, 0);
         holdPolice(true);
         g_policeAt = 0;
@@ -1329,6 +1492,7 @@ void startWar(int turfIndex) {
          g->name.c_str(), g_war.total, full, crewAlive(), kPersonalityNames[int(g_war.mood)], g_war.savedMaxWanted);
 }
 
+extern int g_intel;
 void endWar(bool won, const char* why) {
     if (!g_war.on) return;
     Turf& t = g_turfs[size_t(g_war.turf)];
@@ -1339,7 +1503,7 @@ void endWar(bool won, const char* why) {
     if (g_war.savedMaxWanted >= 0) {
         vh::invoke<void>(id::SET_MAX_WANTED_LEVEL, g_war.savedMaxWanted);
         holdPolice(false);
-        if (g_cfg.policeAfter > 0 && !isDead(me())) g_policeAt = now() + 8000;
+        if (g_cfg.policeAfter > 0 && g_intel < 3 && !isDead(me())) g_policeAt = now() + 8000;
     }
     const std::string loser = ownerName(g_war.gang);
     const Gang* lg = gangById(g_war.gang);
@@ -1366,8 +1530,9 @@ void endWar(bool won, const char* why) {
         if (lg && strcmp(why, "you gave up") != 0) bossSays(*lg, lg->linesLost, t.name);
     }
     rosterWarEnd(won, g_war.killed);
-    logf("=== war for %s %s (%s), %d of %d killed, %.0f s ===", t.name.c_str(), won ? "won" : "lost", why,
-         g_war.killed, g_war.total, double(now() - g_war.startedAt) / 1000.0);
+    if (g_crewKills > 0) notifyf("Your crew helped take down %d of them.", g_crewKills);
+    logf("=== war for %s %s (%s), %d of %d killed, %d with the crew, %.0f s ===", t.name.c_str(), won ? "won" : "lost", why,
+         g_war.killed, g_war.total, g_crewKills, double(now() - g_war.startedAt) / 1000.0);
 }
 
 void updateWar() {
@@ -1428,7 +1593,7 @@ void updateWar() {
                 const float cd = dist2d(dp, coords(c.ped));
                 if (cd + 5.f < best) best = cd, target = c.ped;  // you stay the target unless a recruit is clearly closer
             }
-            if (!vh::invoke<bool>(id::IS_PED_IN_COMBAT, d.ped, target)) vh::invoke<void>(id::TASK_COMBAT_PED, d.ped, target, 0u, 0, 0, 0);
+            orderFight(d.ped, target);  // given every time, the order itself kept them standing still (test 037)
         }
     }
     for (size_t i = g_war.defenders.size(); i-- > 0;) {
@@ -1445,9 +1610,12 @@ void updateWar() {
         while (g_war.wave < kWaves && came >= waveEnd(g_war.wave)) ++g_war.wave;
         g_war.nextSpawn = t + 7000;
         logf("wave %d of %d: %d more", g_war.wave, kWaves, waveEnd(g_war.wave) - came);
+        for (const CrewMember& c : g_crew)  // they patch themselves up
+            if (c.deadAt == 0 && exists(c.ped) && !isKilled(c.ped))
+                ENTITY::SET_ENTITY_HEALTH(c.ped, ENTITY::GET_ENTITY_MAX_HEALTH(c.ped, FALSE), Entity{}, FALSE, FALSE);
         notifyf("%s wave coming. Catch your breath.", g_war.wave == kWaves ? "Last" : "Next");
     }
-    if (g_war.toSpawn > 0 && came < waveEnd(g_war.wave) && !g_war.spawning && aliveDefenders() < g_cfg.maxAlive &&
+    if (g_war.toSpawn > 0 && came < waveEnd(g_war.wave) && !g_war.spawning && aliveDefenders() < g_war.maxAlive &&
         t >= g_war.nextSpawn)
         spawnDefender();
     if (g_war.toSpawn <= 0 && !g_war.spawning && aliveDefenders() == 0) endWar(true, "all defenders down");
@@ -1522,7 +1690,7 @@ void sentryTick() {
     float bestGap = 60.f;  // within 60 m of a rival turf's edge
     for (size_t i = 0; i < g_turfs.size(); ++i) {
         const Turf& t = g_turfs[i];
-        if (t.owner == kPlayerId || !gangById(t.owner) || warWait(int(i))) continue;
+        if (t.owner == kPlayerId || t.safe || !gangById(t.owner) || warWait(int(i))) continue;
         const float gap = dist2d(at, t.center) - t.radius;
         if (gap < bestGap) bestGap = gap, best = int(i);
     }
@@ -1559,11 +1727,11 @@ struct Tier {
     const char* blurb;
 };
 const Tier kTiers[] = {
-    {"Rookie", 0, 300, 2, 200, 25, 1, "Fresh off the corner. Cheap, eager, not much of a shot."},
-    {"Soldier", 2, 900, 4, 300, 38, 3, "Has been in a few fights and walked away from them."},
-    {"Enforcer", 4, 2500, 7, 420, 50, 6, "Collects debts. Doesn't flinch when the shooting starts."},
-    {"Hitter", 5, 6000, 12, 560, 62, 5, "A professional. Takes the hard corners first."},
-    {"Made Man", 7, 15000, 20, 750, 72, 11, "Loyal to the end, and very hard to kill."},
+    {"Rookie", 0, 300, 2, 250, 40, 1, "Fresh off the corner. Cheap, eager, not much of a shot."},
+    {"Soldier", 2, 900, 4, 400, 52, 3, "Has been in a few fights and walked away from them."},
+    {"Enforcer", 4, 2500, 7, 540, 63, 6, "Collects debts. Doesn't flinch when the shooting starts."},
+    {"Hitter", 5, 6000, 12, 700, 74, 5, "A professional. Takes the hard corners first."},
+    {"Made Man", 7, 15000, 20, 900, 84, 11, "Loyal to the end, and very hard to kill."},
 };
 constexpr int kTierCount = int(sizeof(kTiers) / sizeof(kTiers[0]));
 struct Gear {
@@ -1720,7 +1888,7 @@ void loadRoster() {
             const std::vector<std::string> v = splitTrim(line, '|');
             if (v.size() < 13) continue;
             Recruit r;
-            r.id = atoi(v[0].c_str()), r.name = v[1], r.model = v[2], r.post = v[3];
+            r.id = atoi(v[0].c_str()), r.name = v[1], r.model = v[2], r.post = v[3] == "follow" || guardable(v[3]) ? v[3] : "reserve";
             r.tier = std::clamp(atoi(v[4].c_str()), 0, kTierCount - 1);
             r.trait = std::clamp(atoi(v[5].c_str()), 0, kTraitCount - 1);
             r.level = std::clamp(atoi(v[6].c_str()), 1, 10), r.xp = atoi(v[7].c_str()), r.kills = atoi(v[8].c_str());
@@ -1757,6 +1925,7 @@ void applyRecruit(const Ped& p, const Recruit& r) {
     ENTITY::SET_ENTITY_MAX_HEALTH(p, hp);
     ENTITY::SET_ENTITY_HEALTH(p, hp, Entity{}, FALSE, FALSE);
     PED::SET_PED_ACCURACY(p, memberAccuracy(r));
+    PED::SET_PED_SHOOT_RATE(p, 200 + 50 * r.tier);  // 100 is the game's usual
     uint32_t w = kWeapons[r.weapon].hash;
     bool armed = giveWeapon(p, w);
     if (!armed) {  // a weapon the game refuses: the .38 every rookie gets, so nobody fights bare-handed
@@ -1765,19 +1934,28 @@ void applyRecruit(const Ped& p, const Recruit& r) {
         armed = giveWeapon(p, w);
     }
     if (armed) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
-    if (r.trait == Hothead) PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::CanCharge, TRUE);
 }
 
 // A recruit ignores what happens around it (you aiming at it, a stray shot, a gunfight nearby) and does only what we
 // tell it; it holds fire while you are in its line, and never flees.
-void hardenCrew(const Ped& p) {
+//
+// How it fights: the chase style of Kerosene Bodyguards Plus (atatotata, MIT; attribute and float ids as they read them from this
+// build): go at the target and shoot from some 20 m, no sitting behind cover, no backing off. Before 0.5.0 the crew had
+// no movement set and range "far": it sat behind cars, out of range with a shotgun (tests 036-038).
+void hardenCrew(const Ped& p, bool hothead = false) {
     PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
     PED::SET_PED_KEEP_TASK(p, TRUE);
-    PED::SET_PED_COMBAT_RANGE(p, ca::RangeFar);
+    PED::SET_PED_COMBAT_ABILITY(p, 2);
+    PED::SET_PED_COMBAT_MOVEMENT(p, ca::MoveWillAdvance);
+    PED::SET_PED_COMBAT_RANGE(p, 3);
     PED::SET_PED_TARGET_LOSS_RESPONSE(p, ca::NeverLoseTarget);
-    for (int f : {ca::AlwaysFight, ca::DisableFleeFromCombat, ca::DisableReactToBuddyShot, ca::FriendlyBlocking})
-        PED::SET_PED_COMBAT_ATTRIBUTES(p, f, TRUE);
-    for (int f : {ca::AlwaysFlee, ca::CanBeOverwhelmed}) PED::SET_PED_COMBAT_ATTRIBUTES(p, f, FALSE);
+    for (int f : {7, 43, 38, 42, 48, 50, 54, 23, 115, 75, 61, 127, 113, 17}) PED::SET_PED_COMBAT_ATTRIBUTES(p, f, TRUE);
+    for (int f : {8, 15, 19, 25, 64, 65, 76, 78, 80, 90, 96, 102, 122, 123, 124, 144, 145, 161, 13, 22})
+        PED::SET_PED_COMBAT_ATTRIBUTES(p, f, FALSE);
+    PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::CanCharge, hothead);
+    static const std::pair<int, float> floats[] = {{8, 0.f},   {7, 0.f},   {69, 0.f},  {12, 0.f},       {44, 2.f},      {48, -1.f},
+                                                   {50, -1.f}, {55, 20.f}, {30, 80.f}, {61, 100000.f}, {62, 100000.f}};
+    for (const auto& f : floats) PED::SET_COMBAT_FLOAT(p, f.first, f.second);
 }
 
 // join: also into your ped group (out of a fight only: the group's follow task cancels combat, per Kerosene).
@@ -1850,7 +2028,7 @@ void spawnFollower(int rid) {
             return done();
         }
         applyRecruit(p, *r);
-        hardenCrew(p);
+        hardenCrew(p, r->trait == Hothead);
         PED::SET_PED_FLEE_ATTRIBUTES(p, 0, FALSE);
         makeOurs(p);
         CrewMember c;
@@ -1923,6 +2101,7 @@ void setPost(int rid, const std::string& post) {
     if (!r || r->post == post) return;
     if (post == "follow" && followersPosted() >= crewLimit())
         return notifyf("You can take %d along as %s. Send someone home first.", crewLimit(), rank().name.c_str());
+    if (safeTurf(post)) return notifyf("%s is safe: no guards needed.", post.c_str());
     if (post != "follow" && post != "reserve") {
         int n = 0;
         for (const Recruit& o : g_roster) n += o.post == post;
@@ -1960,11 +2139,12 @@ void addXp(Recruit& r, int xp) {
 }
 
 // A defender went down: the crew member who hit it gets the kill.
-void creditKill(const Ped& victim) {
+void creditKill(const Ped& victim) {  // anyone of yours who hit the victim
     for (const CrewMember& c : g_crew) {
         if (c.deadAt || !exists(c.ped)) continue;
         if (ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(victim, c.ped, TRUE, FALSE)) {
             if (Recruit* r = recruitById(c.rid)) ++r->kills, addXp(*r, 12);
+            ++g_crewKills;
             return;
         }
     }
@@ -2126,7 +2306,7 @@ void rosterTick() {
                     if (gd.rid == rid && !gd.ped.valid() && rr) {
                         gd.ped = p;
                         applyRecruit(p, *rr);
-                        hardenCrew(p);
+                        hardenCrew(p, rr->trait == Hothead);
                         makeOurs(p, false);  // not in your ped group: its follow task would pull them off their post
                         TASK::TASK_WANDER_IN_AREA(p, tt.center, tt.radius * 0.5f, 2.f, 10.f, FALSE);
                         return;
@@ -2152,7 +2332,7 @@ const IntelLevel kIntel[] = {
     {"No intel", 0, 0, 0, 0, "You hear about an attack when the shooting starts."},
     {"Lookouts", 1, 2000, 10, 60, "Kids on bikes watch the streets: a warning a minute ahead."},
     {"Informant", 3, 6000, 25, 120, "Someone inside talks: two minutes ahead, who and how many."},
-    {"Police scanner", 5, 15000, 50, 120, "Two minutes ahead, and the cops stay away while you defend."},
+    {"Police scanner", 5, 15000, 50, 120, "Two minutes ahead, and nobody calls the cops after your wars."},
 };
 constexpr int kIntelCount = int(sizeof(kIntel) / sizeof(kIntel[0]));
 int g_intel = 0;
@@ -2179,6 +2359,10 @@ struct Attack {
     Vector3 via{}, out{};   // the road at the turf, and the one it leaves by
     float nearest = 1e9f;
     uint64_t stageAt = 0, carAt = 0, stillSince = 0;
+    uint64_t orderAt = 0;  // the last driving order, and where the car was then
+    Vector3 orderFrom{};
+    int waysTried = 0;
+    bool drives = false;  // it got going
 } g_attack;
 uint64_t g_nextAttackRoll = 0, g_lastAttackEnd = 0;
 
@@ -2207,15 +2391,17 @@ int guardPower(const std::string& turf, int* count) {
     return power;
 }
 
-// Fight orders that don't cut into a fight that's going on: a new target, or the same one again only when the ped
-// stands still, doesn't shoot and isn't near its target (IS_PED_IN_COMBAT says no even while they shoot).
+// Fight orders that don't cut into a fight that's going on: a new target, or the same one again only when the ped hasn't
+// fired or moved for 6 s (IS_PED_IN_COMBAT says no even while they shoot). Standing idle after an order, it runs to
+// its target first: it may not know a way to a shot. True when an idle ped was given its order again.
 struct FightOrder {
     Ped ped, target;
-    uint64_t at = 0;
+    uint64_t at = 0, shotAt = 0, runUntil = 0;
+    int idle = 0;
     Vector3 pos{};
 };
 std::vector<FightOrder> g_orders;
-void orderFight(const Ped& p, const Ped& target) {
+bool orderFight(const Ped& p, const Ped& target) {
     FightOrder* o = nullptr;
     for (FightOrder& x : g_orders)
         if (x.ped == p) o = &x;
@@ -2226,14 +2412,43 @@ void orderFight(const Ped& p, const Ped& target) {
     }
     const Vector3 at = coords(p);
     const uint64_t t = now();
+    bool again = false;
     if (o->target == target) {
-        if (t - o->at < 6000) return;
-        const bool busy = PED::IS_PED_SHOOTING(p) || dist2d(at, coords(target)) < 15.f || dist2d(at, o->pos) > 1.5f;
+        if (t - o->at < 6000) return false;
+        const bool busy = t - o->shotAt < 6000 || dist2d(at, o->pos) > 1.5f;
         o->at = t, o->pos = at;
-        if (busy) return;
+        if (busy) {
+            o->idle = 0;
+            return false;
+        }
+        ++o->idle;
+        again = true;
+    } else {
+        // Two targets about as near: stay with the one it has for a while.
+        if (o->runUntil > t) return false;
+        if (o->target.valid() && exists(o->target) && !isKilled(o->target) && t - o->at < 4000) return false;
+        o->idle = 0;
     }
     o->target = target, o->at = t, o->pos = at;
+    TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+    if (o->idle >= 1 && dist2d(at, coords(target)) > 12.f) {
+        o->idle = 0;
+        o->runUntil = t + 4500;
+        o->target = Entity{};
+        TASK::TASK_GO_TO_ENTITY(p, target, 5000, 8.f, 3.f);
+        return true;
+    }
+    PED::REGISTER_TARGET(p, target, TRUE);
     vh::invoke<void>(id::TASK_COMBAT_PED, p, target, 0u, 0, 0, 0);
+    return again;
+}
+void watchFighters() {  // every frame: a shot lasts one or two
+    for (FightOrder& o : g_orders)
+        if (exists(o.ped) && PED::IS_PED_SHOOTING(o.ped)) o.shotAt = now();
+}
+void pruneOrders() {  // now and then: the dead and the gone
+    for (size_t i = g_orders.size(); i-- > 0;)
+        if (!exists(g_orders[i].ped) || isKilled(g_orders[i].ped)) g_orders.erase(g_orders.begin() + long(i));
 }
 
 // Shooting from a car. Three ways to ask for it, none of them seen in this game yet: the one in use is dropped for the
@@ -2241,15 +2456,17 @@ void orderFight(const Ped& p, const Ped& target) {
 // drive-bys), 1: TASK_VEHICLE_SHOOT_AT_PED, 2: plain combat with leaving the car turned off (rivals only: it could
 // still make them get out).
 struct CarShooter {
+    bool rival = false;
     Ped ped, target;
     int way = -1;
     bool fired = false;
     uint64_t at = 0, shotAt = 0;
 };
 std::vector<CarShooter> g_carShooters;
-int g_carWay = 0;
-bool g_carWaySure = false;
+int g_carWay[2] = {0, 0};
+bool g_carWaySure[2] = {false, false};
 
+int g_carNoShots = 0;  // times a rival in a car got no shot off; often enough and they get out to fight
 void shootFromCar(const Ped& p, const Ped& target, bool rival) {
     CarShooter* c = nullptr;
     for (CarShooter& x : g_carShooters)
@@ -2257,21 +2474,24 @@ void shootFromCar(const Ped& p, const Ped& target, bool rival) {
     if (!c) {
         g_carShooters.push_back({});
         c = &g_carShooters.back();
-        c->ped = p;
+        c->ped = p, c->rival = rival;
     }
     const uint64_t t = now();
     const int ways = rival ? 3 : 2;
-    if (c->way < 0) c->way = g_carWay % ways;
+    if (c->way < 0) c->way = g_carWay[rival] % ways;
     if (c->target == target && c->at) {
         if (t - c->at < 5000 || t - c->shotAt < 4000) return;
-        const bool sure = g_carWaySure && c->way == g_carWay;
+        const bool sure = g_carWaySure[rival] && c->way == g_carWay[rival];
         if (!c->fired && !sure && dist2d(coords(p), coords(target)) < 60.f) {
-            logf("car shooting: way %d gave no shots, trying the next", c->way);
+            logf("car shooting: way %d gave no shots at %.0f m (drive-by task %d, armed %d), trying the next", c->way,
+                 dist2d(coords(p), coords(target)), int(PED::IS_PED_DOING_DRIVEBY(p)), int(WEAPON::IS_PED_ARMED(p, 7)));
             c->way = (c->way + 1) % ways;
-            if (!g_carWaySure) g_carWay = c->way;
+            if (!g_carWaySure[rival]) g_carWay[rival] = c->way;
+            if (rival) ++g_carNoShots;
         }
     }
     c->target = target, c->at = t, c->fired = false;
+    PED::SET_PED_FIRING_PATTERN(p, 0xD31265F2u);
     if (c->way == 0) TASK::TASK_DRIVE_BY(p, target, Entity{}, Vector3{}, 120.f, 50, TRUE, 0xD31265F2u);
     else if (c->way == 1) TASK::TASK_VEHICLE_SHOOT_AT_PED(p, target, 100.f);
     else vh::invoke<void>(id::TASK_COMBAT_PED, p, target, 0u, 0, 0, 0);
@@ -2288,10 +2508,10 @@ void watchCarShooters() {  // every frame: a shot lasts one or two
     for (CarShooter& c : g_carShooters)
         if (exists(c.ped) && PED::IS_PED_SHOOTING(c.ped)) {
             c.shotAt = now();
-            if (!c.fired && !g_carWaySure) {
-                logf("car shooting: way %d works", c.way);
-                g_carWay = c.way;
-                g_carWaySure = true;
+            if (!c.fired && !g_carWaySure[c.rival]) {
+                logf("car shooting: way %d works for %s", c.way, c.rival ? "rivals" : "the crew");
+                g_carWay[c.rival] = c.way;
+                g_carWaySure[c.rival] = true;
             }
             c.fired = true;
         }
@@ -2361,11 +2581,10 @@ void endAttack(bool held) {
             notifyf("%s shot up %s and left: the stash was empty.", who.c_str(), t.name.c_str());
     }
     saveRoster();
-    logf("=== %s on %s by %s: %s (%d of %d down) ===", g_attack.raid ? "raid" : "drive-by", t.name.c_str(), who.c_str(),
-         held ? "held" : "lost", g_attack.down, g_attack.size);
+    logf("=== %s on %s by %s: %s (%d of %d down, %d with the crew) ===", g_attack.raid ? "raid" : "drive-by", t.name.c_str(), who.c_str(),
+         held ? "held" : "lost", g_attack.down, g_attack.size, g_crewKills);
     g_turfCooldown[g_attack.turf] = now() + 15 * 60000;
     g_lastAttackEnd = now();
-    if (!g_war.on) holdPolice(false);
     g_attack = Attack{};
 }
 
@@ -2374,7 +2593,9 @@ void resolveAway() {
     const Turf& t = g_turfs[size_t(g_attack.turf)];
     int guards = 0;
     const int ours = guardPower(t.name, &guards);
-    const float theirs = float(g_attack.size - g_attack.down) * 14.f * frand(0.7f, 1.3f);
+    const Gang* ag = gangById(g_attack.gang);  // the full raid only comes where you are: three guards have to stand a chance
+    const int came = ag && g_attack.raid ? std::min(g_attack.size, std::clamp(ag->defenders / 2, 4, 8)) : g_attack.size;
+    const float theirs = float(std::max(1, came - g_attack.down)) * 14.f * frand(0.7f, 1.3f);
     const bool held = guards > 0 && float(ours) >= theirs;
     for (Recruit& r : g_roster)
         if (r.post == t.name && r.hospital == 0 && frand(0.f, 1.f) < (held ? 0.25f : 0.6f)) {
@@ -2391,7 +2612,7 @@ void planAttack(Force want = Force::No) {
     std::vector<int> mine;
     for (size_t i = 0; i < g_turfs.size(); ++i) {
         const auto cd = g_turfCooldown.find(int(i));
-        if (g_turfs[i].owner == kPlayerId && (force || cd == g_turfCooldown.end() || now() >= cd->second))
+        if (g_turfs[i].owner == kPlayerId && !g_turfs[i].safe && (force || cd == g_turfCooldown.end() || now() >= cd->second))
             mine.push_back(int(i));
     }
     if (force && !mine.empty()) {  // a test: where you are
@@ -2415,10 +2636,11 @@ void planAttack(Force want = Force::No) {
     const float chance = 0.03f + 0.12f * float(std::max(0, 50 - standing(g.id))) / 50.f + 0.01f * float(playerTurfCount());
     if (!force && frand(0.f, 1.f) >= chance) return;
     g_attack = Attack{};
+    if (!g_war.on) g_crewKills = 0;
     g_attack.turf = mine[size_t(irand(int(mine.size())))];
     g_attack.gang = g.id;
     g_attack.raid = force ? want == Force::Raid : irand(3) != 0;
-    g_attack.size = g_attack.raid ? std::clamp(g.defenders / 2, 4, 8) : rankIndex() >= 4 ? 4 : 3;  // or a car full
+    g_attack.size = g_attack.raid ? g.raid : rankIndex() >= 4 ? 4 : 3;  // or a car full
     const int warn = force ? std::max(30, kIntel[g_intel].warnSeconds) : kIntel[g_intel].warnSeconds;
     const Turf& t = g_turfs[size_t(g_attack.turf)];
     g_attack.startsAt = now() + uint64_t(warn) * 1000;
@@ -2497,31 +2719,79 @@ bool carRoute(const Turf& t, Vector3* from, float* face, Vector3* via, Vector3* 
     const Vector3 at = coords(me());
     const Vector3 c = vec(t.center.x, t.center.y, dist2d(at, t.center) < 200.f ? at.z : t.center.z);
     float h;
-    if (!roadNode(c, via, &h) || dist2d(*via, t.center) > t.radius + 60.f) return false;
-    for (int tries = 0; tries < 24; ++tries) {
-        const float a = frand(0.f, 6.2831853f), r = frand(130.f, 190.f);
+    // Past the turf; a road not quite at it will do, and near the turf the road nearest you.
+    const bool atTurf = roadNode(c, via, &h);
+    if (!atTurf || dist2d(*via, t.center) > t.radius + 60.f) {
+        const float gap = atTurf ? dist2d(*via, t.center) : -1.f;
+        if (dist2d(at, t.center) > t.radius + 60.f || !roadNode(at, via, &h) || dist2d(*via, at) > 120.f) {
+            logf("drive-by: no road by %s (nearest to its centre %.0f m)", t.name.c_str(), gap);
+            return false;
+        }
+    }
+    int noRoad = 0, badDistance = 0, inView = 0, noExit = 0;
+    for (int tries = 0; tries < 40; ++tries) {
+        const bool loose = tries >= 24;  // anything out of reach that leads here
+        const float a = frand(0.f, 6.2831853f), r = loose ? frand(90.f, 280.f) : frand(130.f, 190.f);
         const float dx = -std::sin(a), dy = std::cos(a);
         Vector3 f;
-        if (!roadNode(vec(via->x + dx * r, via->y + dy * r, via->z), &f, &h)) continue;
-        if (dist2d(f, *via) < 90.f || dist2d(f, *via) > 260.f || dist2d(f, at) < 70.f) continue;
-        if (tries < 16 && dist2d(f, at) < 160.f && CAM::IS_SPHERE_VISIBLE(vec(f.x, f.y, f.z + 1.f), 2.f)) continue;
+        if (!roadNode(vec(via->x + dx * r, via->y + dy * r, via->z), &f, &h)) {
+            ++noRoad;
+            continue;
+        }
+        const float way = dist2d(f, *via);
+        if (way < (loose ? 60.f : 90.f) || way > (loose ? 330.f : 260.f) || dist2d(f, at) < (loose ? 55.f : 70.f)) {
+            ++badDistance;
+            continue;
+        }
+        if (tries < 16 && dist2d(f, at) < 160.f && CAM::IS_SPHERE_VISIBLE(vec(f.x, f.y, f.z + 1.f), 2.f)) {
+            ++inView;
+            continue;
+        }
         Vector3 o;
         float oh;
         if (!roadNode(vec(via->x - dx * 230.f, via->y - dy * 230.f, via->z), &o, &oh) || dist2d(o, *via) < 100.f) {
-            if (tries < 20) continue;
+            if (tries < 20) {
+                ++noExit;
+                continue;
+            }
             o = f;  // a dead end: back the way it came
         }
         const float ahead = (via->x - f.x) * -std::sin(h) + (via->y - f.y) * std::cos(h);
         *from = f, *face = ahead < 0.f ? h + 3.1415927f : h, *out = o;
         return true;
     }
+    logf("drive-by: no start for the car (no road %d, distance %d, in view %d, no way out %d)", noRoad, badDistance, inView, noExit);
     return false;
 }
 
 constexpr int kDriveFast = 786468 | 512;  // GTA V's driving flags: round traffic, no red lights, oncoming lane allowed
+// Three ways to make a car drive itself. 0, the drive order for the driver, worked for one car and left another standing
+// (test 037), so a car that doesn't get going is given the others in turn. 1: the car's own autopilot, in the order VISE
+// Street Scene (null-pointer-it, MIT) found to work, call ids from VISE (letilav0, MIT). 2: the drive order for the car.
+constexpr int kDriveWays = 3;
+const char* const kDriveWayNames[kDriveWays] = {"driver order", "autopilot", "car order"};
+int g_driveWay = 0;  // for the car that is out now
 void driveTo(const Ped& driver, const Vehicle& car, const Vector3& to, float speed) {
-    TASK::TASK_VEHICLE_DRIVE_TO_COORD(driver, car, to, speed, 1, 0, kDriveFast, 8.f, -1.f);
-    TASK::SET_DRIVE_TASK_CRUISE_SPEED(driver, speed);
+    ENTITY::FREEZE_ENTITY_POSITION(car, FALSE);
+    VEHICLE::SET_VEHICLE_HANDBRAKE(car, FALSE);
+    VEHICLE::SET_VEHICLE_ENGINE_ON(car, TRUE, TRUE, FALSE);
+    const BOOL pilot = g_driveWay == 1;
+    if (g_driveWay > 0) {
+        vh::invoke<void>(0x07E9C92EEC14D8A4ull, car, pilot);  // _ALLOW_AUTOPILOT_FOR_VEHICLE
+        vh::invoke<void>(0xBA00E44BE991C666ull, car, pilot);  // _SET_AUTOPILOT_ACTIVE
+    }
+    if (g_driveWay == 1) {
+        vh::invoke<void>(0x56E97964CDFBF2A6ull, car, TRUE);  // _REQUEST_AUTOPILOT_DRIVE_FLAG
+        // _TASK_VEHICLE_AUTOPILOT_TO_COORD; mode 3 is the fast one, and any driving flags stop it
+        vh::invoke<void>(0xB79C24D385DE0363ull, car, 3, to, speed, 0u);
+    } else if (g_driveWay == 2) {
+        TASK::_TASK_VEHICLE_DRIVE_TO_COORD_2(car, to, speed, 1, kDriveFast, 8.f, -1.f);
+    } else {
+        TASK::TASK_VEHICLE_DRIVE_TO_COORD(driver, car, to, speed, 1, 0, kDriveFast, 8.f, -1.f);
+        TASK::SET_DRIVE_TASK_CRUISE_SPEED(driver, speed);
+    }
+    g_attack.orderAt = now();
+    g_attack.orderFrom = coords(car);
 }
 
 // A weapon that works from a car window: the gang's pistols and SMGs, else a Klose K17.
@@ -2590,6 +2860,10 @@ void spawnCar() {
                 if (i == 0) break;
                 continue;
             }
+            if (i > 0) {  // the gun in hand at the window
+                vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
+                WEAPON::SET_CURRENT_PED_VEHICLE_WEAPON(p, w);
+            }
             people.push_back(p);
         }
         if (people.size() < 2 || g_attack.phase != Attack::Live) {
@@ -2602,6 +2876,8 @@ void spawnCar() {
         VEHICLE::SET_VEHICLE_ENGINE_ON(car, TRUE, TRUE, FALSE);
         PED::SET_DRIVER_ABILITY(people[0], 1.f);
         PED::SET_DRIVER_AGGRESSIVENESS(people[0], 0.8f);
+        g_attack.waysTried = 0, g_attack.drives = false;
+        g_driveWay = 0;
         driveTo(people[0], car, via, 20.f);
         g_attack.people = people;
         g_attack.dots.assign(people.size(), 0);
@@ -2639,8 +2915,21 @@ bool carTick(const Turf& turf, const Vector3& at) {
     else if (isKilled(driver)) why = "the driver is down";
     else if (a.tellsDriveable && !VEHICLE::IS_VEHICLE_DRIVEABLE(a.car, FALSE, FALSE)) why = "wrecked";
     else if (!PED::IS_PED_IN_ANY_VEHICLE(driver, FALSE, FALSE, FALSE)) why = "the driver got out";
-    else if (t - a.stillSince > 11000) why = "stuck";
+    else if (t - a.stillSince > (a.drives ? 11000u : 18000u)) why = "stuck";
+    else if (a.stage == Attack::Through && !g_carWaySure[1] && g_carNoShots >= 4 && dist2d(coords(a.car), a.via) < 25.f)
+        why = "no shots from the car, they get out";
+    if (!there) {  // gone with the people in it (you died, or the game took it): nobody won this by fighting
+        int left = 0;
+        for (const Ped& p : a.people) left += exists(p);
+        if (left == 0) {
+            logf("drive-by: the car and its people are gone");
+            removeBlip(a.carBlip);
+            endAttack(!a.passed);
+            return true;
+        }
+    }
     if (why) {
+        const bool bail = there && a.stage == Attack::Through;
         setStage(Attack::Stopped, why);
         removeBlip(a.carBlip);
         int left = 0;
@@ -2655,21 +2944,35 @@ bool carTick(const Turf& turf, const Vector3& at) {
         }
         a.nextOrders = t + 2500;  // out first, then fight
         a.endsAt = t + 120000;
-        if (left > 0) notifyf("Their car isn't going anywhere. Finish it!");
+        if (left > 0) notifyf(bail ? "They're getting out of the car!" : "Their car isn't going anywhere. Finish it!");
         return false;
     }
     const Vector3 cp = coords(a.car);
     const float d = dist2d(cp, a.via);
-    if (t - a.stillSince > 5000 && !a.reordered) {  // held up: ask again, once a stage
+    const Vector3 goal = a.stage == Attack::Out ? a.out : a.via;
+    const float pace = a.stage == Attack::Out ? 26.f : a.stage == Attack::Through ? 10.f : 20.f;
+    if (!a.drives && a.orderAt) {
+        const float moved = dist2d(cp, a.orderFrom);
+        if (moved > 15.f) {
+            a.drives = true;
+            logf("car driving: %s works, %.0f m in %.1f s", kDriveWayNames[g_driveWay], moved, float(t - a.orderAt) / 1000.f);
+        } else if (t - a.orderAt > 5000 && moved < 5.f && a.waysTried + 1 < kDriveWays) {
+            logf("car driving: %s moved it %.1f m, trying the next", kDriveWayNames[g_driveWay], moved);
+            ++a.waysTried;
+            g_driveWay = (g_driveWay + 1) % kDriveWays;
+            driveTo(driver, a.car, goal, pace);
+        }
+    }
+    if (a.drives && t - a.stillSince > 5000 && !a.reordered) {  // held up: ask again, once a stage
         a.reordered = true;
         logf("drive-by: standing still, driving order again");
-        driveTo(driver, a.car, a.stage == Attack::Out ? a.out : a.via, a.stage == Attack::Through ? 10.f : 22.f);
+        driveTo(driver, a.car, goal, pace);
     }
     if (a.stage == Attack::In) {
         if (d < turf.radius + 35.f) {
             a.passed = true;
             setStage(Attack::Through, "at the turf");
-            TASK::SET_DRIVE_TASK_CRUISE_SPEED(driver, 10.f);
+            driveTo(driver, a.car, a.via, 10.f);
         } else if (t - a.stageAt > 75000) {
             setStage(Attack::Out, "never got there");
             driveTo(driver, a.car, a.out, 26.f);
@@ -2683,9 +2986,19 @@ bool carTick(const Turf& turf, const Vector3& at) {
         }
     } else {  // Out
         if (!a.roaming && (dist2d(cp, a.out) < 30.f || t - a.stageAt > 40000)) {
-            a.roaming = true;
-            TASK::TASK_VEHICLE_DRIVE_WANDER(driver, a.car, 26.f, Hash(kDriveFast), FALSE);
-            TASK::SET_DRIVE_TASK_CRUISE_SPEED(driver, 26.f);
+            // On and on, away from you: a road further along. Nowhere to go: cruise.
+            Vector3 next;
+            float h;
+            const float dd = std::max(1.f, dist2d(cp, at));
+            if (roadNode(vec(cp.x + (cp.x - at.x) / dd * 250.f, cp.y + (cp.y - at.y) / dd * 250.f, cp.z), &next, &h) &&
+                dist2d(next, cp) > 80.f) {
+                a.out = next, a.stageAt = t;
+                driveTo(driver, a.car, a.out, 26.f);
+            } else {
+                a.roaming = true;
+                if (g_driveWay > 0) vh::invoke<void>(0xBA00E44BE991C666ull, a.car, FALSE);
+                TASK::TASK_VEHICLE_DRIVE_WANDER(driver, a.car, 26.f, Hash(kDriveFast), FALSE);
+            }
         }
         const bool lostThem = dist2d(cp, at) > 260.f && dist2d(cp, turf.center) > turf.radius + 130.f;
         if (lostThem || t - a.carAt > 240000) {
@@ -2702,7 +3015,7 @@ bool carTick(const Turf& turf, const Vector3& at) {
 void attackTick() {
     const uint64_t t = now();
     if (g_attack.phase == Attack::None) {
-        if (g_war.on || t < g_nextAttackRoll || t - g_lastAttackEnd < 5 * 60000 || playerTurfCount() == 0) return;
+        if (g_war.on || t < g_nextAttackRoll || t - g_lastAttackEnd < 5 * 60000 || openTurfCount() == 0) return;
         g_nextAttackRoll = t + 60000;
         return planAttack();
     }
@@ -2745,7 +3058,6 @@ void attackTick() {
         g_attack.endsAt = std::max(g_attack.endsAt, t + 30000);
         return;
     }
-    if (kIntel[g_intel].warnSeconds > 0 && g_intel >= 3 && away < 200.f) holdPolice(true);
     // count the fallen
     int alive = 0;
     for (const Ped& p : g_attack.people) {
@@ -2768,7 +3080,7 @@ void attackTick() {
                 break;
             }
     }
-    if (g_attack.spawned < g_attack.size && !g_attack.spawning && t >= g_attack.nextSpawn) {
+    if (g_attack.spawned < g_attack.size && !g_attack.spawning && t >= g_attack.nextSpawn && (!g || alive < atOnce(*g))) {
         if (g_attack.raid || g_attack.onFoot) spawnAttacker();
         else spawnCar();
     }
@@ -2857,7 +3169,7 @@ void dismissCrew() {
 // The defender nearest to POS that is still up, or none.
 Ped nearestDefender(const Vector3& pos) {
     Ped best;
-    float bd = 1e9f;
+    float bd = 90.f;  // one across town is not a reason to leave you
     for (const Defender& d : g_war.defenders) {
         if (d.down || !exists(d.ped)) continue;
         const float dd = dist2d(pos, coords(d.ped));
@@ -2884,6 +3196,8 @@ Ped nearestFoe(const Vector3& pos) {
 
 void updateCrew() {
     const uint64_t t = now();
+    static uint64_t nextPrune = 0;
+    if (t >= nextPrune) nextPrune = t + 10000, pruneOrders();
     const Ped m = me();
     if (isDead(m)) return;
     const Vector3 here = coords(m);
@@ -2931,8 +3245,9 @@ void updateCrew() {
             TASK::CLEAR_PED_TASKS(c.ped, FALSE, FALSE);
             PED::_REMOVE_TARGET(c.ped, m);
             ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(c.ped);
-            makeOurs(c.ped);
-            hardenCrew(c.ped);
+            makeOurs(c.ped, !crewFighting());  // in the group it would follow you instead of fighting
+            const Recruit* hr = recruitById(c.rid);
+            hardenCrew(c.ped, hr && hr->trait == Hothead);
             c.target = Entity{};
             c.following = false;
             logf("crew member turned on you: put back on your side");
@@ -2957,24 +3272,13 @@ void updateCrew() {
             if (foe.valid()) {
                 if (PED::IS_PED_GROUP_MEMBER(c.ped, PED::GET_PED_GROUP_INDEX(m), FALSE)) PED::REMOVE_PED_FROM_GROUP(c.ped);
                 if (c.riding) TASK::TASK_LEAVE_ANY_VEHICLE(c.ped, 0, 0), c.riding = false;
-                // A new target, or not fighting it some seconds after the order: (re)issue it. Not every tick: a
-                // combat task given again and again before it starts keeps the ped standing still.
-                // IS_PED_IN_COMBAT says no even while they shoot (seen in game 2026-12-14): a repeat order only when
-                // it isn't shooting, isn't close to its target and hasn't moved for a while.
-                const bool busy = PED::IS_PED_SHOOTING(c.ped) || dist2d(at, coords(foe)) < 25.f ||
-                                  dist2d(at, c.fightPos) > 1.5f;
-                if (t >= c.combatAt) c.fightPos = at;
-                if (foe != c.target || (t >= c.combatAt && !busy && !vh::invoke<bool>(id::IS_PED_IN_COMBAT, c.ped, foe))) {
-                    if (foe != c.target) logf("crew %d takes on a defender %.0f m away", c.rid, dist2d(at, coords(foe)));
-                    else logf("crew %d: not fighting yet, order again", c.rid);
-                    c.target = foe;
-                    c.following = false;
-                    c.combatAt = t + 6000;
-                    if (foe != c.target || !busy) TASK::CLEAR_PED_TASKS(c.ped, FALSE, FALSE);  // drop the follow task first
+                if (foe != c.target) {
+                    logf("crew %d takes on a defender %.0f m away", c.rid, dist2d(at, coords(foe)));
                     PED::REMOVE_PED_DEFENSIVE_AREA(c.ped, FALSE);
-                    PED::REGISTER_TARGET(c.ped, foe, TRUE);
-                    vh::invoke<void>(id::TASK_COMBAT_PED, c.ped, foe, 0u, 0, 0, 0);
                 }
+                c.target = foe;
+                c.following = false;
+                if (orderFight(c.ped, foe)) logf("crew %d: not fighting yet, order again", c.rid);
                 continue;
             }
         }
@@ -3042,6 +3346,7 @@ struct Item {
     std::string label, value, desc;  // value: right-aligned; desc: shown under the menu while selected
     std::function<void()> run;
     bool header = false;
+    enum Mark { Plain, Locked, TooDear, Owned } mark = Plain;  // how the value is coloured
 };
 
 Item action(std::string label, std::string desc, std::function<void()> run, std::string value = "") {
@@ -3057,6 +3362,25 @@ Item info(std::string label, std::string value = "") {
 Item header(std::string label) {
     Item i;
     i.label = std::move(label), i.header = true;
+    return i;
+}
+
+// A row for something that needs a rank and money or cred: locked (with what unlocks it), too dear, or for sale.
+Item gated(Item i, int needRank, double cash, int cred) {
+    if (rankIndex() < needRank) {
+        const Rank& r = g_eco.ranks[size_t(needRank)];
+        i.mark = Item::Locked;
+        i.value = "Locked: " + r.name;
+        i.desc = "LOCKED. Opens at rank " + r.name + ": " + std::to_string(r.cred) + " street cred, you have " +
+                 std::to_string(g_bank.cred) + ". " + i.desc;
+    } else if (g_bank.cash < cash || g_bank.cred < cred) {
+        i.mark = Item::TooDear;
+        i.desc = std::string("You can't pay for this yet. ") + i.desc;
+    }
+    return i;
+}
+Item owned(Item i, const char* value) {
+    i.mark = Item::Owned, i.value = value;
     return i;
 }
 
@@ -3312,7 +3636,7 @@ std::vector<Item> crewPageItems() {
                                [id] { setPost(id, "follow"); }));
         items.push_back(action("Go home", "Waits at home, in reserve. No wage.", [id] { setPost(id, "reserve"); }));
         for (const Turf& t : g_turfs) {
-            if (t.owner != kPlayerId) continue;
+            if (t.owner != kPlayerId || t.safe) continue;
             int n = 0;
             for (const Recruit& o : g_roster) n += o.post == t.name;
             const std::string name = t.name;
@@ -3324,9 +3648,9 @@ std::vector<Item> crewPageItems() {
                                [id] { g_armoryFor = id, g_page = PageArmory; }));
         if (r->tier + 1 < kTierCount) {
             const Tier& next = kTiers[r->tier + 1];
-            items.push_back(action("Promote to " + std::string(next.name),
+            items.push_back(gated(action("Promote to " + std::string(next.name),
                                    "From level 5, when your rank allows it. The level starts over, on better base stats.",
-                                   [id] { promote(id); }, money(next.cost / 2)));
+                                   [id] { promote(id); }, money(next.cost / 2)), next.rank, next.cost / 2, 0));
         }
         items.push_back(action("New clothes", std::string("A new look from your crew look (") + kLooks[g_look].name + ").",
                                [id] { newLook(id); }));
@@ -3338,12 +3662,11 @@ std::vector<Item> crewPageItems() {
                                                  ", " + kVests[g_kit.vest].name));
         for (int i = 0; i < kTierCount; ++i) {
             const Tier& t = kTiers[i];
-            const bool open = rankIndex() >= t.rank;
             char d[320];
             snprintf(d, sizeof(d), "%s Health %d, aim %d, wage %d a minute. Comes with a trait of their own. The price includes the standard kit.",
                      t.blurb, t.health, t.accuracy, t.wage);
-            items.push_back(action(t.name, d, [i] { hire(i); },
-                                   open ? money(t.cost + kitPrice()) : "at " + g_eco.ranks[size_t(t.rank)].name));
+            items.push_back(gated(action(t.name, d, [i] { hire(i); }, money(t.cost + kitPrice())), t.rank,
+                                  t.cost + kitPrice(), 0));
         }
         items.push_back(back(PageMain));
     } else if (g_page == PageArmory) {
@@ -3354,19 +3677,19 @@ std::vector<Item> crewPageItems() {
         items.push_back(header("WEAPONS"));
         for (int w = 0; w < kWeaponCount; ++w) {
             const Gear& g = kWeapons[w];
-            const bool open = rankIndex() >= g.rank, has = r ? r->weapon == w : g_kit.weapon == w;
+            const bool has = r ? r->weapon == w : g_kit.weapon == w;
             const std::string price = r ? money(g.price) : std::to_string(kitCred(g.rank)) + " cred";
-            items.push_back(action(g.name, r ? "Buy it and hand it over." : "Every new hire gets one, and pays " + money(g.price) + " for it.",
-                                   [forId, w] { buyWeapon(forId, w); },
-                                   has ? "equipped" : open ? price : "at " + g_eco.ranks[size_t(g.rank)].name));
+            const Item it = action(g.name, r ? "Buy it and hand it over." : "Every new hire gets one, and pays " + money(g.price) + " for it.",
+                                   [forId, w] { buyWeapon(forId, w); }, price);
+            items.push_back(has ? owned(it, "equipped") : gated(it, g.rank, r ? g.price : 0, r ? 0 : kitCred(g.rank)));
         }
         items.push_back(header("VESTS"));
         for (int v = 0; v < kVestCount; ++v) {
             const Vest& g = kVests[v];
-            const bool open = rankIndex() >= g.rank, has = r ? r->vest == v : g_kit.vest == v;
+            const bool has = r ? r->vest == v : g_kit.vest == v;
             const std::string price = r ? money(g.price) : std::to_string(kitCred(g.rank)) + " cred";
-            items.push_back(action(g.name, "+" + std::to_string(g.health) + " health.", [forId, v] { buyVest(forId, v); },
-                                   has ? "worn" : open ? price : "at " + g_eco.ranks[size_t(g.rank)].name));
+            const Item it = action(g.name, "+" + std::to_string(g.health) + " health.", [forId, v] { buyVest(forId, v); }, price);
+            items.push_back(has ? owned(it, "worn") : gated(it, g.rank, r ? g.price : 0, r ? 0 : kitCred(g.rank)));
         }
         items.push_back(back(r ? PageMember : PageMain));
     } else if (g_page == PageLook) {
@@ -3392,6 +3715,7 @@ std::vector<Item> gangPageItems() {
     const int st = standing(g.id);
     items.push_back(info("Standing", std::string(standingName(st)) + "  " + std::to_string(st) + "/100"));
     items.push_back(info("Style", kPersonalityNames[int(g.personality)]));
+    items.push_back(info("Strength", std::string(forceName(g)) + ", about " + std::to_string(expectedForce(g)) + " in a war"));
     if (!g.boss.name.empty()) items.push_back(info("Boss", g.boss.name + (g.bossNick.empty() ? "" : " \"" + g.bossNick + "\"")));
     for (const Person& l : g.lieutenants) items.push_back(info("Lieutenant", l.name));
     int held = 0;
@@ -3451,7 +3775,7 @@ std::vector<Item> menuItems(int here) {
         const Gang* g = gangById(t.owner);
         items.push_back(info(t.name, ownerName(t.owner)));
         items.push_back(action("Take over " + t.name,
-                               "Start a war: " + std::to_string(g ? g->defenders : 0) + " soldiers of " +
+                               "Start a war: " + std::to_string(g ? expectedForce(*g) : 0) + " soldiers of " +
                                    ownerName(t.owner) + " come for you. Take them all down to win the turf.",
                                [here] { startWar(here); }));
     } else if (here >= 0) {
@@ -3482,17 +3806,16 @@ std::vector<Item> menuItems(int here) {
     items.push_back(info("Intel", kIntel[g_intel].name));
     if (g_intel + 1 < kIntelCount) {
         const IntelLevel& l = kIntel[g_intel + 1];
-        const bool open = rankIndex() >= l.rank;
-        items.push_back(action("Buy " + std::string(l.name), std::string(l.text) + " Costs " + money(l.cash) + " and " +
+        items.push_back(gated(action("Buy " + std::string(l.name), std::string(l.text) + " Costs " + money(l.cash) + " and " +
                                    std::to_string(l.cred) + " street cred.",
-                               [] { buyIntel(g_intel + 1); },
-                               open ? money(l.cash) + " + " + std::to_string(l.cred) + " cred" : "at " + g_eco.ranks[size_t(l.rank)].name));
+                               [] { buyIntel(g_intel + 1); }, money(l.cash) + " + " + std::to_string(l.cred) + " cred"),
+                              l.rank, l.cash, l.cred));
     }
 
-    if (g_cfg.testAttacks && g_attack.phase == Attack::None && playerTurfCount() > 0)
+    if (g_cfg.testAttacks && g_attack.phase == Attack::None && openTurfCount() > 0)
         items.push_back(action("Test: a raid", "A rival comes for your nearest turf: warning, red dot, then the attack. (TurfWar.ini [debug] test_attacks=1)",
                                [] { planAttack(Force::Raid); }));
-    if (g_cfg.testAttacks && g_attack.phase == Attack::None && playerTurfCount() > 0)
+    if (g_cfg.testAttacks && g_attack.phase == Attack::None && openTurfCount() > 0)
         items.push_back(action("Test: a drive-by", "A rival car comes past your nearest turf, shooting from the windows, after a 30 s warning.",
                                [] { planAttack(Force::DriveBy); }));
 
@@ -3679,9 +4002,11 @@ void runMenu(int here) {
             drawRect(x + 0.006f, ry + 0.002f, w - 0.012f, row - 0.004f, kRowSel);
             drawRect(x + 0.006f, ry + 0.002f, 0.003f, row - 0.004f, kPink);
         }
-        const uint32_t col = selectable(it) ? 0xF5EFFFFF : kGrey;
+        // Locked rows are dim with an orange "Locked: <rank>"; too dear is red, what you have is aqua.
+        const uint32_t col = it.mark == Item::Locked ? 0x8A7FA3FF : selectable(it) ? 0xF5EFFFFF : kGrey;
+        const uint32_t marks[] = {sel ? kGold : kGrey, 0xFF8C42FF, 0xFF6B6BFF, kAqua};
         drawText(it.label.c_str(), x + 0.018f, ry + 0.007f, 0.018f, col, 0);
-        if (!it.value.empty()) drawText(it.value.c_str(), x + w - 0.014f, ry + 0.007f, 0.016f, sel ? kGold : kGrey, 2);
+        if (!it.value.empty()) drawText(it.value.c_str(), x + w - 0.014f, ry + 0.007f, 0.016f, marks[it.mark], 2);
         ry += row;
     }
 
@@ -3755,7 +4080,8 @@ void drawHud(int here) {
     const Turf& t = g_turfs[size_t(here)];
     const bool mine = t.owner == kPlayerId;
     snprintf(a, sizeof(a), "%s: %s", t.name.c_str(), ownerName(t.owner).c_str());
-    if (mine) snprintf(b, sizeof(b), "Your turf (%d/%zu held)", playerTurfCount(), g_turfs.size());
+    if (mine && t.safe) snprintf(b, sizeof(b), "Home: safe, earns %.0f%% (%d/%zu held)", g_eco.safeShare * 100.f, playerTurfCount(), g_turfs.size());
+    else if (mine) snprintf(b, sizeof(b), "Your turf (%d/%zu held)", playerTurfCount(), g_turfs.size());
     else snprintf(b, sizeof(b), "Rival turf. Menu key: take it over");
     drawPanel("TURF", a, b, mine ? 0x22E5D4FF : 0xFF8C42FF);
 }
@@ -3842,6 +4168,8 @@ void mainFiber() {
             updateCrew();
             rosterTick();
             attackTick();
+            keepTurfsShown();
+            holdForAttack(g_attack.phase == Attack::Live && !g_war.on);
             keepCrewOurs();
             clearBodies(false);
             clearOldCars();
@@ -3853,6 +4181,7 @@ void mainFiber() {
             if (now() >= nextSurveySave) nextSurveySave = now() + 30000, survey::save();
         }
         watchCarShooters();
+        watchFighters();
         if (!g_menuOpen) drawHud(here);  // the menu shows the same, and would overlap
         drawSentryTags();
         drawToasts();

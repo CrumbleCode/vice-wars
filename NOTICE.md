@@ -9,6 +9,10 @@
 - Ped deletion, combat settings, blip styles, the crew's side-keeping and follow task, the combat attribute ids of this
   game build (Kerosene's `builds/b1794606036.h`) and the wanted-level handling follow Kerosene (MIT, ACDevkit,
   https://github.com/ACDevkit/Kerosene) and Leonida Undead.
+- How the crew fights (combat style, attribute and float values) follows Kerosene Bodyguards Plus (MIT, Copyright (c) 2026 atatotata;
+  parts Copyright (c) 2026 ACDevkit and the Kerosene contributors).
+- The car autopilot, a fallback for drive-by cars, follows VISE Street Scene (MIT, null-pointer-it), with call ids from
+  VISE (MIT, letilav0).
 - The Vice Wars logo (`assets/logo.png`, `design/logo/`) is the project's own.
 - The default turf positions are district centres computed from "GTA VI Landmarks Data" (CC BY 4.0, gtadb.org and
   contributors, https://map.gtadb.org), as reformatted in Kerosene's `data/locations.txt`.

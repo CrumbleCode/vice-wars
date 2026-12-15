@@ -1,18 +1,43 @@
 # Changelog
 
-## 0.5.0 (in development)
+## 0.5.0 (2026-12-15)
 
-Built, not yet tested in game:
+Played in game: the drive-bys, the three waves, the crew shooting from your car, no police during attacks, the cooldown
+and the new menu colours. Built last and not played yet: the crew's new way of fighting, the numbers per gang, turf
+circles drawn again, and the wider search for a road.
 
 - Real drive-bys: a rival car comes in over the road, slows down past your turf with its people shooting from the
   windows, then makes a run for it. Kill the driver or wreck the car and they go on on foot; lose sight of it and they
   got away. Each gang has its own cars (`cars=` under `[gang]` in `gangs/<id>.ini`).
 - Your crew fights the people attacking your turfs too (in 0.4.0 only in wars), and shoots from your car.
 - Wars come in three waves with a breather in between, the lieutenant in the last one.
-- A small crew meets fewer defenders (`scale_to_crew` in `TurfWar.ini`); after losing, a turf is closed to you for two
+- After losing, a turf is closed to you for two
   minutes (`cooldown_minutes`). A turf you just took isn't attacked for ten.
 - Attackers have a dot on the map, and the red dot on an attacked turf blinks. Guards stay at their post.
 - Fixed: driving off during an attack and coming back counted as holding the turf.
+- Menu: what your rank doesn't allow yet says "Locked: <rank>" in orange on a dimmed row, with the cred you need; what
+  you can't pay for is red, what you have is aqua.
+- Defenders, attackers and crew share one fight order that doesn't interrupt a fight; whoever stands idle runs to the
+  target first. Defenders were told to fight every 2.5 s, which could keep them standing still.
+- The crew no longer goes after someone more than 90 m away.
+- Every gang has its own strength. Soldiers in a war (more with a bigger crew and rank) / at once / in a raid:
+  Low Tide Boys 8 / 4 / 5, Los Manglares 10-16 / 5 / 7, Gator Road MC 10-16 / 6 / 8, Bellacqua 20 / 7 / 12, Sangre Azul
+  20-27 / 8 / 15. Change it with `war=10-16`, `at_once=5` and `raid=7` under `[gang]` in `gangs/<gang>.ini`. A gang's page
+  shows how many to expect with the crew you have now.
+- The crew fights: it goes at the enemy and shoots from some 20 m instead of sitting behind cover out of range (the
+  chase style of Kerosene Bodyguards Plus by atatotata, MIT). Every tier aims better, shoots faster and takes more; between waves they
+  patch themselves up. The end of a war says how many went down with the crew's help.
+- Drive-by cars that don't get going are given two other ways to drive (the car's autopilot, as VISE Street Scene by
+  null-pointer-it uses it, call ids from VISE by letilav0, both MIT). If nobody gets a shot off from the car, they stop
+  at the turf and fight on foot.
+- Drive-bys look further for a road to come in by; without one the shooters come on foot, as before.
+- A drive-by car that vanishes with its people no longer counts as beaten when it had passed the turf.
+- Turf circles that the game takes off the map (after you die, for one) are drawn again.
+- No police during raids and drive-bys on your turfs, and for 15 s after (`[war] no_police`, as in wars). The police
+  scanner now keeps them away after your wars instead.
+- Home Block is a safe turf: never attacked, no guards, earns a third (`economy.ini`, `safe_percent`). Bert's Block is
+  gone: the game allows no violence around there. An older `turfs.txt` is updated, with a backup beside it. Any turf can
+  be made safe with `| safe` at the end of its line. Guards who stood on either go home.
 - The test option is now two: a raid or a drive-by, at your nearest turf.
 
 ## 0.4.0 (2026-12-14)

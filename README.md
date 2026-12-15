@@ -24,19 +24,21 @@ You start with two rookies and a few dollars. Turfs are small, block-sized circl
 gang. Take them one war at a time, collect what they earn, pay your crew, and grow from a corner crew into the
 power of the area. There is no fixed route: pick your fights, your order and your style.
 
-Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early development (0.4.0):** see
+Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early development (0.5.0):** see
 [Known limits](#known-limits), the [ROADMAP](ROADMAP.md) and the [design notes](design/DESIGN.md).
 
 <p align="center"><img src="docs/screenshots/war.jpg" alt="A turf war against the Bellacqua Family in Key Lento: the panel shows the enemies left and the nearest one" width="100%"></p>
 
 ## Features
 
-- **Small turfs** in Key Lento (a test set of 10) and Vice City (13), shown on the map in their owner's colour.
+- **Small turfs** in Key Lento (a test set of 9, with your safe home) and Vice City (13), shown on the map in their owner's colour.
   Add your own from the menu or in `turfs.txt`.
-- **Turf wars**: start one in a rival turf. The gang's soldiers come at you; the last of them is a named
-  lieutenant. Take them all down and the turf is yours. You lose if you die or leave the turf for 20 seconds.
+- **Turf wars**: start one in a rival turf. The gang's soldiers come at you in three waves, the last
+  with a named lieutenant; every gang has its own strength. Take them all down and the turf is yours. You lose if you die or leave the turf for 20 seconds.
   The police stay out of it while it lasts, and show up afterwards.
 - **Your crew**: recruits follow you, ride along in your car, fight in your wars and come back after a restart.
+- **Rivals hit back**: raids on your turfs and drive-bys from a car that shoots its way past and runs. Buy intel to be
+  warned, and post guards. Your home turf is safe.
 - **Economy**: your gang's bank, street cred and a rank. Turfs earn money that piles up until you come by to collect
   it; your crew wants paying every minute. Your rank sets how big your crew can be.
 - **Five rival gangs**, each with a boss, lieutenants, a personality that changes how they fight, and something to
@@ -75,7 +77,7 @@ F4 to F10 are left alone: ViceMenu, VISE, VODKA and larp use them.
 
 - Standing in a turf shows its owner in the panel on the left. In a rival's turf, open the menu and choose
   **Take over**. The panel shows how many enemies are left and where the nearest one is.
-- **Recruit** from the menu ($300 each, plus a wage). Your rank decides how many you can have: earn street cred by
+- **Recruit** from the menu (from $300 each, plus a wage). Your rank decides how many you can have: earn street cred by
   winning wars to rank up.
 - Your turfs earn money every minute. Walk or drive into one of them to collect it.
 - The **Rivals** section of the menu tells you who runs which gang.
@@ -86,8 +88,8 @@ F4 to F10 are left alone: ViceMenu, VISE, VODKA and larp use them.
 |---|---|
 | `TurfWar.ini` | keys, your gang's name and map colour, war settings (police, enemies at once), crew models and weapon |
 | `TurfWar/gangs.txt` | the gangs: name, map colour, models, weapons, how many defend a turf |
-| `TurfWar/gangs/<id>.ini` | a gang's personality, boss, lieutenants, member names and lines |
-| `TurfWar/turfs.txt` | the turfs: name, position, radius, first owner |
+| `TurfWar/gangs/<id>.ini` | a gang's personality, boss, lieutenants, member names and lines; its strength with `war=10-16`, `at_once=5`, `raid=7` under `[gang]` |
+| `TurfWar/turfs.txt` | the turfs: name, position, radius, first owner, and `safe` for one that is never attacked and earns a third |
 | `TurfWar/economy.ini` | ranks, prices, wages, rewards, turf income |
 | `TurfWar/save.ini` | your progress: who owns what, your bank, your crew |
 | `TurfWar.log` | what the mod did; attach it to a bug report |
@@ -112,7 +114,7 @@ Visual Studio 2022 with the C++ x64 tools. Run `build.bat`; it writes `build\Tur
 ## Credits
 
 Built on the work of others, all under open licences: ViceHook (MIT), the ScriptHook VI NativeDB (CC BY 4.0),
-Leonida Undead (MIT), Kerosene (MIT) and the GTA VI Landmarks Data of gtadb.org (CC BY 4.0). Details in
+Leonida Undead (MIT), Kerosene (MIT), Kerosene Bodyguards Plus (MIT), VISE (MIT) and the GTA VI Landmarks Data of gtadb.org (CC BY 4.0). Details in
 [NOTICE.md](NOTICE.md).
 
 ## Licence
