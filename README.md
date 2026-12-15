@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/cover.jpg" alt="Vice Wars: gang turf wars for GTA VI" width="100%">
+  <img src="assets/logo.png" alt="Vice Wars: gang turf wars for GTA VI" width="70%">
 </p>
 
 <p align="center">
