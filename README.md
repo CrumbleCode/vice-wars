@@ -24,15 +24,23 @@ You start with two rookies and a few dollars. Turfs are small, block-sized circl
 gang. Take them one war at a time, collect what they earn, pay your crew, and grow from a corner crew into the
 power of the area. There is no fixed route: pick your fights, your order and your style.
 
-Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early development (0.5.0):** see
+Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early development:** see
 [Known limits](#known-limits), the [ROADMAP](ROADMAP.md) and the [design notes](design/DESIGN.md).
 
 <p align="center"><img src="docs/screenshots/war.jpg" alt="A turf war against the Bellacqua Family in Key Lento: the panel shows the enemies left and the nearest one" width="100%"></p>
 
 ## Features
 
-- **Small turfs** in Key Lento (a test set of 9, with your safe home) and Vice City (13), shown on the map in their owner's colour.
-  Add your own from the menu or in `turfs.txt`.
+- **The whole map**: 142 small turfs in 28 districts, shown on the map in their owner's colour. Add your own from the menu
+  or in `turfs.txt`.
+- **Run a district**: hold all of its turfs and you get its perk and a better income. The neighbourhood greets you, asks
+  favours, fights with you and looks away when the cops ask. It also draws heat, and the old owners want it back.
+- **Build out your turfs**: make one rich with plants, labs, machines or servers you put down yourself, and rivals will come for it;
+  or give it a service that helps you out, like a clinic or a chop shop. With three security levels, a vault, and a base you put together piece by piece.
+- **An unlock board** with eight branches (crew, specialists, weapons, cars, money, services, turfs, style), bought with street cred in any order.
+- **Specialists**: people who stay with you get loyal, and can learn a trade: a medic, weapon dealers, a mechanic and more.
+  Their trade only counts while they walk with you.
+- **Backup**: call a car with your people when a fight goes wrong.
 - **Turf wars**: start one in a rival turf. The gang's soldiers come at you in three waves, the last
   with a named lieutenant; every gang has its own strength. Take them all down and the turf is yours. You lose if you die or leave the turf for 20 seconds.
   The police stay out of it while it lasts, and show up afterwards.
@@ -44,6 +52,8 @@ Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early devel
 - **Five rival gangs**, each with a boss, lieutenants, a personality that changes how they fight, and something to
   say when you hit them. All of it is in plain text files you can rewrite.
 - **Everything is editable**: gangs, turfs, prices, rewards, keys, models and weapons.
+
+<p align="center"><img src="docs/screenshots/growhouse.jpg" alt="Building a grow house on a turf: potted plants put down one by one, with the menu showing what they make and how much rivals want them" width="100%"></p>
 
 ## Requirements
 
@@ -75,6 +85,8 @@ F4 to F10 are left alone: ViceMenu, VISE, VODKA and larp use them.
 
 ## Playing
 
+- Standing on a turf of your own, the menu key opens that turf: rackets, security, stash, guards and base. Someone waiting
+  for you with a favour? Walk up to them and press the same key.
 - Standing in a turf shows its owner in the panel on the left. In a rival's turf, open the menu and choose
   **Take over**. The panel shows how many enemies are left and where the nearest one is.
 - **Recruit** from the menu (from $300 each, plus a wage). Your rank decides how many you can have: earn street cred by
@@ -90,6 +102,7 @@ F4 to F10 are left alone: ViceMenu, VISE, VODKA and larp use them.
 | `TurfWar/gangs.txt` | the gangs: name, map colour, models, weapons, how many defend a turf |
 | `TurfWar/gangs/<id>.ini` | a gang's personality, boss, lieutenants, member names and lines; its strength with `war=10-16`, `at_once=5`, `raid=7` under `[gang]` |
 | `TurfWar/turfs.txt` | the turfs: name, position, radius, first owner, and `safe` for one that is never attacked and earns a third |
+| `TurfWar/builds.txt` | what you built on each turf |
 | `TurfWar/economy.ini` | ranks, prices, wages, rewards, turf income |
 | `TurfWar/save.ini` | your progress: who owns what, your bank, your crew |
 | `TurfWar.log` | what the mod did; attach it to a bug report |
@@ -98,7 +111,7 @@ F4 to F10 are left alone: ViceMenu, VISE, VODKA and larp use them.
 
 - Early development: balance is rough (the strongest gang can wipe a starting crew) and numbers will change.
 - Tested only on GTA VI 1.0.2.1 with VODKA and ViceHook 0.9.0.
-- Turfs exist in Key Lento and Vice City only so far.
+- Most turfs outside Key Lento were placed from map data and have not been visited yet: some may be in an odd spot.
 - Saves from 0.2.0 keep their turf owners under the old gang ids: delete `TurfWar/turfs.txt` and
   `TurfWar/gangs.txt` to get the new gangs.
 
@@ -109,12 +122,13 @@ Delete `TurfWar.asi`, `TurfWar.ini`, `TurfWar.log` and the `TurfWar` folder from
 ## Building from source
 
 Visual Studio 2022 with the C++ x64 tools. Run `build.bat`; it writes `build\TurfWar.asi`.
-`python tools/package.py` makes the release zip in the layout above.
+`python tools/package.py` makes the release zip in the layout above. `tests\build_sim.bat` builds `build\sim.exe`, which runs the
+plugin in a make-believe game (`tests/sim.cpp`).
 
 ## Credits
 
 Built on the work of others, all under open licences: ViceHook (MIT), the ScriptHook VI NativeDB (CC BY 4.0),
-Leonida Undead (MIT), Kerosene (MIT), Kerosene Bodyguards Plus (MIT), VISE (MIT) and the GTA VI Landmarks Data of gtadb.org (CC BY 4.0). Details in
+Leonida Undead (MIT), IMZMapEditor (MIT), Kerosene (MIT), Kerosene Bodyguards Plus (MIT), VISE (MIT) and the GTA VI Landmarks Data of gtadb.org (CC BY 4.0). Details in
 [NOTICE.md](NOTICE.md).
 
 ## Licence

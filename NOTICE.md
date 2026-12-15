@@ -13,9 +13,14 @@
   parts Copyright (c) 2026 ACDevkit and the Kerosene contributors).
 - The car autopilot, a fallback for drive-by cars, follows VISE Street Scene (MIT, null-pointer-it), with call ids from
   VISE (MIT, letilav0).
+- Your own words on a map icon (`src/labels.h`): how a game text is found and lent follows VISE (MIT, letilav0), with its byte patterns.
 - The Vice Wars logo (`assets/logo.png`, `design/logo/`) is the project's own.
 - The default turf positions are district centres computed from "GTA VI Landmarks Data" (CC BY 4.0, gtadb.org and
   contributors, https://map.gtadb.org), as reformatted in Kerosene's `data/locations.txt`.
+- The list of people near the player (a native that hands back a managed array) is read the way Kerosene reads it (MIT, ACDevkit).
+- Names and sizes of the props used for rackets, base pieces and landmarks come from IMZMapEditor (MIT, TheImZguy).
+- The turfs and districts of 0.6 (`src/turfs_default.h`, made by `tools/make_turfs.py`) are placed around positions from the same
+  "GTA VI Landmarks Data" (CC BY 4.0). Their sizes and owners, and the district perks, are ours.
 - The list of gang models and the model-key hash come from ViceHook (`menu/spawnlist.h`, `tools/spawnlist.py`).
 
 No game code or game data is included. GTA VI is a trademark of its owners; this project is not affiliated with them.

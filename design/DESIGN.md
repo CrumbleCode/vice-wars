@@ -102,6 +102,24 @@ Member tiers (unlocked on the board, then bought per recruit; wages every real m
 - **Death is permanent.** A medic specialist can revive a downed member.
 - **Unpaid wages**: a warning when the bank covers less than 10 minutes of wages; at $0 the newest member walks.
 
+## Loyalty and specialists (0.6.0)
+
+A crew slot is the price: at most seven people walk with you, so every specialist is a choice. Tables: `src/data.h`.
+
+| Loyalty | Points | About | Brings |
+|---|---|---|---|
+| New face | 0 | start | - |
+| Reliable | 30 | 15 min | can learn a trade (skill 1), +5% health |
+| Trusted | 90 | 45 min | +10% health, +3 aim |
+| Ride or die | 220 | 2 h | skill 2, +15% health, +5 aim, wage -25% |
+| Family | 600 | 5 h | skill 3, +25% health, +8 aim, half the wage, never walks out |
+
+A point a minute with you, 12 for a war won (5 lost), 8 for a raid held, 4 for going down, -10 when the wages aren't paid.
+
+Trades open on the board (25 to 320 cred) and cost $400 to $10 000 to learn: medic, corner dealer, spotter, mechanic, gun
+collector, bookkeeper, coach, smooth talker, army surplus, fireworks. Medic, mechanic and smooth talker have a waiting time.
+The medic hands out Zombix (1 to 3 on you, one every 6 to 3 minutes) instead of healing: taking it is up to you.
+
 ## Customization and sandbox tools
 
 - **Your gang**: name, map colour, member models and outfits per tier, tags, car colours; all in the menu, all saved.
@@ -207,3 +225,42 @@ to buy): sandbox spending (properties, cosmetics, bigger guard levels, bribes) i
 Risks:
 - The bot is crude (fixed war rate, no travel time); real play is slower early and faster late.
 - Fight balance depends on natives we haven't tested (accuracy, health). Tune in game first.
+
+## 0.6: districts, rackets, the board (2026-12-15)
+
+This replaces the board, turf and heat plans above where they differ. The tables are in `src/data.h`, the balance in
+`design/economy_sim.py`.
+
+**The loop.** Take turfs (minutes) > build them out (an hour) > run a district (2.5 hours) > be somebody there
+(respect) > the next one, with another perk. Every step has its own reward and its own new problem.
+
+**Heat is the price of power.** Per district, 0-100. Rackets, squeezing and running the place heat it up; food carts,
+laundromats, parties, palms, favours and keeping the peace cool it down. The hotter, the more attacks; at 70 the old owners come for
+all of a district you run, at 80 its turfs earn a fifth less. There is always a way down that costs something.
+
+**Two currencies, two uses.** Cash builds; street cred unlocks. Cred now has somewhere to go (10,805 for the whole board) and can be
+lost: a drive-by that gets away, a turf, a district. Rank comes from cred ever earned, so a loss never takes back your rank.
+
+**A turf is for money or for services** (2026-12-15, asked for by the player after test-042: one plant for a whole grow house was
+silly). The sort is simply that of the first racket you open there; a second one has to be of the same sort.
+- *Money* rackets have no income of their own. It comes from equipment, put down with the ghost: five tiers (`kUnits`), room
+  for 4/6/8/11/14 pieces by size (`kRoom`), and 10% on top for every different kind (a lab 15%), so old tiers stay useful. A
+  piece pays itself back in about 70 minutes (tier 1) to 6 hours (tier 5).
+- *Services* are one prop and five levels; what they do matters, not what they make.
+- The choice has to hurt: `moneyLure` (average $ a minute, half with Hidden rooms) weighs in which turf is attacked, and the
+  total of it in how often. What you lose is equipment you can see missing.
+- Two board branches, Money (14) and Services (7), open it step by step: kinds, tiers and sizes apart.
+
+**Being the boss has to show** without opening the menu: the banner, people who greet you by what they think of you, somebody waiting
+with a question, neighbours running out to fight, cops who turn around, and in the end your own statue. Respect mostly grows
+by being there: favours (two ways to say yes, one to say no), defending, parties. Everything it brings works only in
+that district, so you pick where you are at home.
+
+| Respect | Step | Brings |
+|---|---|---|
+| 0 | The new boss | house rules, favours |
+| 20 | A known face | the envelope: every 12 minutes there |
+| 40 | Respected | neighbours fight with you |
+| 60 | Boss of the block | cops look away at one or two stars |
+| 75 | Untouchable | the local legend joins you |
+| 90 | Legend of the streets | your landmark: +10%, and no more reclaims |

@@ -1,130 +1,238 @@
-"""Turf War economy simulation (v2): fast start, then a tapering curve; an unlock board instead of a fixed route.
+"""Pacing of Vice Wars 0.6: bots play the campaign with the numbers the mod uses.   python -I design/economy_sim.py [runs]
 
-Run: python -I design/economy_sim.py
-A bot plays in real minutes: it takes turfs, defends some, collects income and spends cred on the board (it picks a
-random affordable node, so every run takes another route: the board has no fixed order). It prints one run and the
-spread over 300 runs: unlocks in the first 30 minutes, when each rank comes, the longest stretch without anything new.
-The mod will read the same numbers from economy.ini.
+The tables here are copies of those in src/turfwar.cpp (kRackets, kNodes, kSecurity, kVaults, kTiers) and of the default
+economy.ini: change both. A bot goes from war to war, spends cred on the board in an order of its own, builds on the turf it
+stands on and answers some of the attacks. Times are played minutes.
 """
+import math
 import random
-import statistics
+import statistics as st
+import sys
 
-# Ranks by lifetime cred (never spent): many early, wide apart later. name, lifetime cred, crew size
-RANKS = [("Nobody", 0, 2), ("Hustler", 25, 3), ("Corner Crew", 70, 3), ("Street Gang", 160, 4), ("Set", 350, 5),
-         ("Outfit", 700, 5), ("Syndicate", 1300, 6), ("Crime Family", 2300, 7), ("Established Power", 4000, 7)]
+RANKS = [(0, 2), (40, 3), (130, 3), (300, 4), (600, 5), (1200, 5), (2300, 6), (4500, 7), (9000, 7)]
+WAR_CRED, PER_DEF, KILL, LIEUT = 15, 1, 1, 5
+FIRST = [25, 20, 15, 10, 5]
+LOOT, INCOME, START = 70, 12, 1500
+LEVEL_INCOME, LEVEL_COST, LEVEL_NEED = [0, 1, 1.8, 2.8, 4, 5.5], [1, 2, 4, 7, 12], [None, None, "service3", "service4", "service5"]
+ROOM_COST, ROOM, ROOM_NEED = [1, 1.5, 3, 6, 12], [0, 4, 6, 8, 11, 14], [None, None, "room3", "room4", "room5"]
+UNITS, GEAR_NEED = [(200, 3), (450, 4.5), (1000, 6.5), (2100, 9), (4400, 12)], [None, "gear2", "gear3", "gear4", "gear5"]
+# the money rackets: (board node, price, price of equipment, income of it (average, with its twist), heat a minute for each piece)
+MONEY = {"bingo": (None, 500, .85, .85, .008), "dock": (None, 800, 1, 1.19, .016), "grow": ("dirty", 700, 1, 1, .02), "lab": ("chem", 1800, 1.7, 1.75, .04),
+         "press": ("big", 4000, 2.6, 2.5, .05), "crypto": ("big", 3500, 2.2, 2.1, .004), "backroom": ("rollers", 2500, 2, 2.1, .02)}
+# name: (board node, price, $ a minute (average), heat a minute)
+RACKETS = {"insurance": (None, 500, 8, .02), "food": (None, 700, 5, -.06), "radio": (None, 1000, 3, .03), "chop": ("grease", 1800, 10, .08),
+           "workshop": ("doors", 2200, 4, .05), "clinic": ("doors", 2000, 5, 0), "fight": ("training", 1600, 9, .06), "laundromat": ("clean", 6000, 12, -.15)}
+SECURITY, VAULT = [(800, None), (2500, "fortify"), (7000, "stronghold")], [700, 3000]
+BOARD = {  # name: (cred, needs)
+    "soldiers": (30, None), "medic": (60, None), "bootcamp": (90, "soldiers"), "enforcers": (120, "soldiers"),
+    "bigger": (150, "medic"), "hitters": (260, "enforcers"), "oldheads": (220, "bootcamp"), "mademen": (500, "hitters"),
+    "streetguns": (20, None), "lightvest": (30, None), "close": (70, "streetguns"), "plate": (110, "lightvest"),
+    "bulk": (120, "close"), "heavy": (150, "close"), "heavyplate": (260, "plate"), "military": (280, "heavy"),
+    "backup": (25, None), "ride": (40, None), "fullcar": (90, "backup"), "quick": (100, "backup"), "muscle": (140, "ride"),
+    "armoured": (180, "fullcar"), "tank": (250, "muscle"), "second": (350, "quick"),
+    "checkpoint": (20, None), "barricades": (40, "checkpoint"), "fortify": (50, "barricades"), "fixer": (180, "fortify"),
+    "stronghold": (240, "fortify"), "kingpin": (500, "fixer"),
+    "gear2": (40, None), "dirty": (50, None), "room3": (80, "gear2"), "chem": (90, "dirty"), "gear3": (130, "gear2"), "rollers": (140, "gear2"),
+    "bagman": (150, "dirty"), "hidden": (160, "room3"), "big": (200, "chem"), "room4": (220, "room3"), "gear4": (280, "gear3"), "slot2": (400, "big"),
+    "room5": (420, "room4"), "gear5": (480, "gear4"),
+    "grease": (35, None), "doors": (60, None), "service3": (70, None), "training": (90, "grease"), "clean": (150, "doors"), "service4": (190, "service3"), "service5": (380, "service4"),
+    "threads": (15, None), "colours": (25, None), "word": (60, "threads"), "hangout": (50, "threads"), "party": (80, "hangout"),
+    "press": (150, "word"), "feared": (220, "press"), "legend": (600, "feared"),
+    "streetmedic": (25, None), "cornerdealer": (30, None), "spotter": (40, None), "gearhead": (50, None),
+    "guncollector": (80, "cornerdealer"), "cookedbooks": (100, "spotter"), "coach": (110, "streetmedic"),
+    "smoothtalker": (140, "cookedbooks"), "armysurplus": (220, "guncollector"), "fireworks": (320, "armysurplus")}
+DISTRICTS = [(10, 1.0), (3, 1.0), (4, 1.2), (6, 1.1), (5, 1.1), (6, 1.1), (4, 1.1), (3, 1.2), (3, 1.2), (4, 1.6), (4, 1.4), (6, 1.8),
+             (4, 1.5), (7, 1.6), (4, 1.5), (5, 1.0), (5, 1.9), (5, 2.0), (4, 1.8), (5, 1.2), (6, 1.0), (6, 1.1), (6, 1.6),
+             (7, 1.0), (6, 1.0), (5, 0.9), (5, 0.9), (3, 0.9)]
+TIERS = [("soldiers", 900, 4), ("enforcers", 2500, 7), ("hitters", 6000, 12), ("mademen", 15000, 20)]
 
-# The unlock board: (branch, name, cred, rank needed, $). Nodes in a branch need the one before it in that branch;
-# branches are independent, so the order across branches is the player's.
-BOARD = [
-    ("Crew", "Soldier tier", 30, 1, 0), ("Crew", "Enforcer tier", 160, 3, 0), ("Crew", "Veteran tier", 600, 5, 0),
-    ("Crew", "Specialist: medic", 300, 4, 0), ("Crew", "Specialist: heavy gunner", 900, 6, 0),
-    ("Arsenal", "SMGs", 20, 0, 400), ("Arsenal", "Shotguns", 80, 2, 700), ("Arsenal", "Rifles", 300, 4, 1500),
-    ("Arsenal", "Body armour", 450, 5, 2000), ("Arsenal", "Heavy weapons", 1000, 6, 4000),
-    ("Rides", "Street car", 40, 1, 2000), ("Rides", "Gang SUV", 200, 3, 7000), ("Rides", "Armored van", 800, 6, 20000),
-    ("Turf", "Fronts (+income)", 50, 1, 0), ("Turf", "Guards", 120, 2, 0), ("Turf", "Runner (auto-collect)", 400, 4, 0),
-    ("Turf", "Fortify (guard level 2)", 700, 5, 0),
-    ("Style", "Gang colours", 10, 0, 0), ("Style", "Gang outfits", 60, 1, 1000), ("Style", "Tags on your turfs", 150, 3, 0),
-    ("Style", "Custom car paint", 250, 4, 3000),
-]
 
-T = dict(
-    start_cash=1500,
-    tiers=[("Rookie", 300, 2, 30), ("Soldier", 1000, 5, 45), ("Enforcer", 3500, 12, 60), ("Veteran", 9000, 25, 75)],
-    turf_income=15, stash_minutes=40, front_bonus=0.6, front_cost=2000, guard_cost=1200, guard_wage=3,
-    # war cred: big for the first wars (a fast start), then the base. "first_bonus" per war, fading over 8 wars
-    war_cred=20, war_cred_per_def=1, first_bonus=[30, 25, 20, 15, 12, 10, 8, 5],
-    defend_cred=12, kill_cred=1, war_cash=100,
-    side_job_cred=8, side_job_cash=400, side_jobs_per_hour=3,    # other ways to earn: jobs, drug corners...
-    defenders_base=5, defenders_per_turf_held=0.45,
-    counter_per_turf_per_hour=0.35, you_respond=0.5, total_turfs=60,
-)
+def rank(life): return max(i for i, (c, _) in enumerate(RANKS) if life >= c)
 
 
-def sim(hours=14, seed=1, verbose=True):
-    rnd = random.Random(seed)
-    cash, cred, life = T["start_cash"], 0, 0
-    crew, turfs, fronts, guards, wars = [], 1, 0, 0, 0
-    owned = set()
-    t, log, rank, next_war, stash, next_job = 0.0, [], 0, 2.0, 0.0, 10.0
-    def rank_of(l): return max(i for i, r in enumerate(RANKS) if l >= r[1])
-    def has(name): return name in owned
-    def tier_top():
-        return 3 if has("Veteran tier") else 2 if has("Enforcer tier") else 1 if has("Soldier tier") else 0
-    def gain(c, why):
-        nonlocal cred, life
-        cred += c; life += c
-    while t < hours * 60:
-        t += 1.0
-        bonus = T["front_bonus"] if has("Fronts (+income)") else 0
-        income = T["turf_income"] * (turfs + fronts * bonus)
-        stash = min(stash + income, income * T["stash_minutes"])
-        wages = sum(T["tiers"][m][2] for m in crew) + guards * T["guard_wage"]
-        cash -= wages
-        if has("Runner (auto-collect)") or t % 10 < 1: cash += stash; stash = 0
-        arms = sum(has(n) for n in ("SMGs", "Shotguns", "Rifles", "Heavy weapons")) + has("Body armour")
-        power = 1 + sum(T["tiers"][m][3] for m in crew) / 100 * (1 + 0.12 * arms)
-        if turfs > 1 and rnd.random() < T["counter_per_turf_per_hour"] / 60 * (turfs - 1):
-            guarded = rnd.random() < guards / max(1, turfs)
-            ok = rnd.random() < (min(0.95, 0.5 + 0.12 * power) if rnd.random() < T["you_respond"] else 0.8 if guarded else 0.15)
-            if ok: gain(T["defend_cred"], "defend")
-            else: turfs -= 1; fronts = min(fronts, turfs); guards = min(guards, turfs); log.append((t, "-lost a turf"))
-        if t >= next_job:
-            gain(T["side_job_cred"], "job"); cash += T["side_job_cash"]
-            next_job = t + rnd.expovariate(T["side_jobs_per_hour"] / 60)
-        if t >= next_war and turfs < T["total_turfs"]:
-            d = int(T["defenders_base"] + T["defenders_per_turf_held"] * turfs)
-            if rnd.random() < min(0.95, 0.5 + 0.15 * power - 0.012 * d):
-                turfs += 1
-                fb = T["first_bonus"][wars] if wars < len(T["first_bonus"]) else 0
-                wars += 1
-                gain(T["war_cred"] + fb + (T["war_cred_per_def"] + T["kill_cred"]) * d, "war")
-                cash += T["war_cash"] * d
-            next_war = t + rnd.uniform(6, 10)
-        r = rank_of(life)
-        if r != rank: rank = r; log.append((t, "rank " + RANKS[r][0]))
-        # the board: a random affordable node (sandbox: no fixed route)
-        avail = [n for n in BOARD if n[1] not in owned and cred >= n[2] and rank >= n[3] and cash >= n[4] + 300
-                 and all(m[1] in owned for m in BOARD[:BOARD.index(n)] if m[0] == n[0])]
-        if avail:
-            n = rnd.choice(avail)
-            cred -= n[2]; cash -= n[4]; owned.add(n[1]); log.append((t, f"unlocked {n[0]}: {n[1]}"))
-        cap, best = RANKS[rank][2], tier_top()
-        reserve = 10 * wages + 300
-        if len(crew) < cap and cash >= T["tiers"][best][1] + reserve + T["tiers"][best][2] * 10:
-            cash -= T["tiers"][best][1]; crew.append(best)
-        elif crew and min(crew) < best and cash >= T["tiers"][best][1] + reserve:
-            crew.remove(min(crew)); cash -= T["tiers"][best][1]; crew.append(best)
-        elif has("Guards") and guards < turfs - 1 and cash >= T["guard_cost"] + reserve:
-            cash -= T["guard_cost"]; guards += 1
-        elif has("Fronts (+income)") and fronts < turfs and cash >= T["front_cost"] + reserve:
-            cash -= T["front_cost"]; fronts += 1
-        if cash < 0 and crew: crew.remove(min(crew)); log.append((t, "-crew member left (unpaid)"))
-        if verbose and (int(t) in (10, 20, 30, 45) or int(t) % 60 == 0):
-            names = "".join(sorted("RSEV"[m] for m in crew))
-            print(f"{t/60:5.2f} h  {RANKS[rank][0]:17} turfs {turfs:2}  cash {cash:7.0f}  cred {cred:5.0f} "
-                  f"(life {life:5.0f})  crew {names:7}  unlocks {len(owned):2}/{len(BOARD)}  in {income:5.0f} out {wages:4.0f}")
-    if verbose:
-        for e in log:
-            if not e[1].startswith("-"): print(f"   {e[0]:6.0f} min  {e[1]}")
-    return log
+def play(rng, hours=45):
+    t = cash = 0.0
+    cash, cred, life, wars = START - 600, 0, 0, 0
+    wage, tier, board, turfs, marks = 4, 0, set(), [], {}
+    plan = list(BOARD)
+    rng.shuffle(plan)
+    favourite = rng.sample(list(RACKETS), len(RACKETS))
+    golden = rng.sample(list(MONEY), len(MONEY))
+    targets = [(d, v) for d, (n, v) in enumerate(DISTRICTS) for _ in range(n)]
+    heat, bosses, flow, earned, built, lost = {}, 0, 0.0, 0.0, 0.0, 0
+    curve = {}
+
+    def mark(k):
+        marks.setdefault(k, t)
+
+    def makes(x):  # the money rackets of a turf
+        v = 0.0
+        for k, (size, units) in x["m"].items():
+            v += sum(UNITS[u][1] for u in units) * MONEY[k][3] * x["v"] * (1 + (.15 if k == "lab" else .1) * max(0, len(set(units)) - 1))
+        return v
+
+    def income():
+        s, n = 0.0, {}
+        for x in turfs: n[x["d"]] = n.get(x["d"], 0) + 1
+        for x in turfs:
+            all_ = DISTRICTS[x["d"]][0]
+            r = INCOME * x["v"] * (1.25 if n[x["d"]] == all_ else 1.1 if 2 * n[x["d"]] >= all_ else 1)
+            for k, l in x["r"].items():
+                r += RACKETS[k][2] * LEVEL_INCOME[l] * x["v"]
+            r += makes(x)
+            s += r * (0.8 if heat.get(x["d"], 0) >= 80 else 1)
+        return s
+
+    def count(d): return sum(x["d"] == d for x in turfs)
+    def held(d): return count(d) == DISTRICTS[d][0]
+
+    def spend():
+        nonlocal cash, cred, tier, wage, built
+        again = True
+        while again:  # the cheapest open node of the bot's first five wishes
+            again = False
+            for n in [p for p in plan if p not in board][:5]:
+                c, need = BOARD[n]
+                while need and need not in board: n, (c, need) = need, BOARD[need]
+                if n in board or cred < c: continue
+                cred -= c
+                board.add(n)
+                again = True
+                mark(f"{len(board)} nodes")
+                break
+        size = RANKS[rank(life)][1]
+        while tier < 4 and TIERS[tier][0] in board and cash > TIERS[tier][1] * .75 * size + 500:
+            cash -= TIERS[tier][1] * .75 * size
+            wage = TIERS[tier][2] * size
+            tier += 1
+            mark("whole crew " + TIERS[tier - 1][0])
+        if not turfs: return
+        for x in [y for y in rng.sample(turfs, min(6, len(turfs))) for _ in range(5)]:  # on the way it passes a few of its turfs
+            options = []
+            slots = 2 if "slot2" in board else 1
+            if x["gold"]:
+                for k in golden:
+                    node, price, dear, _, _ = MONEY[k]
+                    if node and node not in board: continue
+                    if k == "dock" and not x["water"]: continue
+                    if k not in x["m"]:
+                        if len(x["m"]) < slots: options.append((price * x["v"] * (1 + .15 * min(20, sum(k in y["m"] for y in turfs))), ("open", k)))
+                        continue
+                    size, units = x["m"][k]
+                    if len(units) < ROOM[size]:
+                        best = max(u for u in range(5) if GEAR_NEED[u] is None or GEAR_NEED[u] in board)
+                        for u in {best, rng.randrange(best + 1)}: options.append((UNITS[u][0] * dear * x["v"], ("unit", k, u)))
+                    elif size < 5 and (ROOM_NEED[size] is None or ROOM_NEED[size] in board): options.append((price * x["v"] * ROOM_COST[size], ("size", k)))
+                options = options[:3]
+            else:
+                for k in favourite:
+                    node, price, _, _ = RACKETS[k]
+                    if node and node not in board: continue
+                    l = x["r"].get(k, 0)
+                    if l >= 5 or (l == 0 and len(x["r"]) >= slots) or (LEVEL_NEED[l] and LEVEL_NEED[l] not in board): continue
+                    same = sum(k in y["r"] for y in turfs) if l == 0 else 0
+                    options.append((price * x["v"] * LEVEL_COST[l] * (1 + .15 * min(20, same)), k))
+            if x["s"] < 3 and (SECURITY[x["s"]][1] is None or SECURITY[x["s"]][1] in board): options.append((SECURITY[x["s"]][0] * x["v"], "s"))
+            if options:
+                price, k = options[0] if rng.random() < .7 else rng.choice(options)
+                if cash > price + wage * 15:
+                    cash -= price
+                    built += price
+                    mark("first upgrade")
+                    if k == "s": x["s"] += 1
+                    elif k[0] == "open": x["m"][k[1]] = (1, [0])
+                    elif k[0] == "size": x["m"][k[1]] = (x["m"][k[1]][0] + 1, x["m"][k[1]][1])
+                    elif k[0] == "unit": x["m"][k[1]][1].append(k[2])
+                    else: x["r"][k] = x["r"].get(k, 0) + 1
+
+    def minutes(m):
+        nonlocal t, cash, flow, cred, life, lost, earned
+        for _ in range(int(m)):
+            t += 1
+            i = income()
+            flow = i
+            cash += i * .85 - wage  # some of it never collected
+            earned += i * .85
+            for d in {x["d"] for x in turfs}:
+                h = heat.get(d, 0) - (.8 if "fixer" in board else .5)
+                h += sum(RACKETS[k][3] * (1 + .5 * (l - 1)) for x in turfs if x["d"] == d for k, l in x["r"].items())
+                h += sum(MONEY[k][4] * len(u) for x in turfs if x["d"] == d for k, (_, u) in x["m"].items())
+                if held(d): h = max(h + .5 + .8 / (1 + max(1, bosses)), 20)
+                heat[d] = min(100, max(0, h))
+            if turfs and t > minutes.next:
+                top = max(heat.values(), default=0)
+                lure = sum(makes(x) for x in turfs) * (.5 if "hidden" in board else 1)
+                p = min(.22, .02 + .04 * min(1, lure / 600) + .03 + .002 * min(20, len(turfs)) + .08 * top / 100 + .01 * min(4, bosses))
+                if rng.random() < p:
+                    minutes.next = t + 7
+                    attacks[0] += 1
+                    x = rng.choices(turfs, [1 + heat.get(y["d"], 0) / 25 + min(8, makes(y) * (.5 if "hidden" in board else 1) / 20) for y in turfs])[0]
+                    if rng.random() < .55 or rng.random() < .25 * x["s"]:
+                        cred += 10
+                        life += 10
+                    else:
+                        cred = max(0, cred - 10)
+                        raid = rng.random() < .5
+                        for k, (size, units) in x["m"].items():
+                            gone = (len(units) + 2) // 3 if raid else min(len(units) - 1, math.ceil(len(units) * (.25 - .05 * x["s"])))
+                            rng.shuffle(units)
+                            del units[:gone]
+                            x["m"][k] = (max(1, size - 1) if raid else size, units)
+                        if raid:
+                            x["r"] = {k: l - 1 for k, l in x["r"].items() if l > 1}
+                            wrecks.append(x)
+                            turfs.remove(x)
+                            targets.insert(0, (x["d"], x["v"]))
+                            lost += 1
+            if int(t) % 60 == 0: curve[int(t) // 60] = (len(turfs), life, cred, cash, flow, len(board), built)
+    minutes.next = 10
+    attacks, wrecks = [0], []
+    while t < hours * 60 and targets:
+        d, v = targets[0] if rng.random() < .8 else rng.choice(targets[:8])
+        n = round(min(27, 8 + min(1, wars / 10) * rng.choice([0, 4, 6, 12, 17])))
+        minutes(4 + .3 * n + rng.uniform(2, 5))
+        if rng.random() > .85: continue
+        targets.remove((d, v))
+        old = next((x for x in wrecks if x["d"] == d), None)  # won back: what is left there is yours again
+        if old: wrecks.remove(old)
+        turfs.append(old or dict(d=d, v=v, r={}, m={}, s=0, gold=rng.random() < .6, water=rng.random() < .3))
+        got = WAR_CRED + PER_DEF * n + KILL * n + LIEUT + (FIRST[wars] if wars < len(FIRST) else 0)
+        if "word" in board: got *= 1.15
+        cred += int(got)
+        life += int(got)
+        wars += 1
+        cash += LOOT * n
+        heat[d] = heat.get(d, 0) + 6
+        for k in range(1, rank(life) + 1): mark(f"rank {k}")
+        mark(f"{wars} wars")
+        b = sum(held(i) for i in range(len(DISTRICTS)))
+        if b > bosses:
+            cred += 10 * DISTRICTS[d][0]
+            life += 10 * DISTRICTS[d][0]
+            heat[d] = max(40, heat[d])
+            mark(f"{b} districts")
+        bosses = b
+        spend()
+    mark("everything" if not targets else "stopped")
+    return marks, curve, attacks[0], lost
+
+
+def main():
+    runs = int(sys.argv[1]) if len(sys.argv) > 1 else 200
+    all_ = [play(random.Random(s)) for s in range(runs)]
+    print(f"{runs} bots; board: {len(BOARD)} nodes, {sum(c for c, _ in BOARD.values())} cred; {sum(n for n, _ in DISTRICTS)} turfs to take")
+    want = ["first upgrade", "1 wars", "3 wars", "5 wars", "10 wars", "rank 1", "rank 2", "rank 3", "rank 4", "rank 5", "rank 6", "rank 7", "rank 8", "5 nodes",
+            "10 nodes", "20 nodes", "30 nodes", "40 nodes", "whole crew soldiers", "whole crew enforcers", "whole crew hitters",
+            "whole crew mademen", "1 districts", "3 districts", "10 districts", "20 districts", "everything"]
+    for k in want:
+        v = [m[k] / 60 for m, _, _, _ in all_ if k in m]
+        if v: print(f"  {k:22} {st.median(v):5.1f} h   (10-90 %: {st.quantiles(v, n=10)[0]:.1f}-{st.quantiles(v, n=10)[-1]:.1f})  {100 * len(v) // runs}%" if len(v) > 1 else k)
+    print("  hour  turfs  lifetime  unspent cred    cash   $/min  nodes  $ built")
+    for h in (1, 2, 3, 5, 8, 12, 16, 20, 25, 30, 40):
+        c = [x[h] for _, x, _, _ in all_ if h in x]
+        if c: print(f"  {h:4}" + "".join(f"{st.median(z[i] for z in c):10.0f}" for i in range(7)))
+    print(f"  attacks per hour {st.mean(a / (max(c) if c else 1) for _, c, a, _ in all_):.1f}, turfs lost {st.mean(l for _, _, _, l in all_):.0f}")
 
 
 if __name__ == "__main__":
-    sim()
-    runs = [sim(seed=s, verbose=False) for s in range(300)]
-    good = [[t for t, w in r if not w.startswith("-")] for r in runs]
-    first30 = [sum(1 for t in g if t <= 30) for g in good]
-    print(f"\nnew things (ranks + unlocks) in the first 30 min: median {statistics.median(first30)}, min {min(first30)}")
-    for a, b in ((0, 30), (30, 60), (60, 120), (120, 240), (240, 480), (480, 840)):
-        per = [sum(1 for t in g if a < t <= b) for g in good]
-        print(f"  {a:3}-{b:3} min: median {statistics.median(per):4.1f} new things  ({statistics.median(per) / (b - a) * 60:4.1f} per hour)")
-    gaps = []
-    for g in good:
-        ts = [0.0] + sorted(g)
-        gaps.append(max(b - a for a, b in zip(ts, ts[1:])))
-    print(f"longest stretch without anything new: median {statistics.median(gaps):.0f} min, worst {max(gaps):.0f} min")
-    for i, (name, _, _) in enumerate(RANKS[1:], 1):
-        at = [t for r in runs for t, w in r if w == "rank " + name]
-        if at: print(f"  {name:18} median {statistics.median(at) / 60:5.2f} h  ({len(at)}/300 runs)")
-    orders = {tuple(w for _, w in r if w.startswith("unlocked"))[:5] for r in runs}
-    print(f"different orders of the first 5 unlocks across 300 runs: {len(orders)}")
+    main()

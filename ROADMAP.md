@@ -52,15 +52,18 @@ Build chain, load, notification, a turf circle on the map, overlay.
 - A cooldown per turf after a lost war, and a quiet spell after a won one.
 - Still to check in game: the crew's new way of fighting, the biggest wars and raids, cars at turfs without a road.
 
-## Milestone 5: gang building (the unlock board)
-- An unlock board with five branches (crew, arsenal, rides, turf, style): order inside a branch, free choice across
-  them. No fixed route.
-- Specialists (medic, heavy gunner, driver).
-- Gang vehicles (street car, SUV, armored van), bought, and parked at a turf of yours where they stay.
-- Turf businesses: a drug lab and other rackets that earn money (and draw raids).
-- Base building at your turfs.
-- Turf upgrades: fronts (+income), guard levels. Not for safe turfs (your home).
-- Customization: gang name from the menu, tags, car paint; rename members, pick their role.
+## Milestone 5: districts, rackets and the unlock board (0.6.0, released)
+- 142 turfs in 28 districts; running one brings a perk, more income, heat and a reclaim.
+- Being the boss shows: respect in six steps, house rules, favours, greetings, neighbours, blind eyes, a local legend, a landmark.
+- The turf menu: rackets, security, stash, base pieces. Not for safe turfs (your home).
+- Two sorts of rackets: money (equipment you put down, five tiers and sizes, rivals want it) and services (five levels).
+- The unlock board (69 nodes, eight branches, no fixed route). Street cred can be lost.
+- Loyalty for who walks with you, ten specialist trades, and the defence in five tiers.
+- Backup cars and rides.
+- To check in game: turf spots outside Key Lento, props on the ground, backup cars arriving, how fast it all goes.
+
+## Milestone 5b: more customization
+- Gang name from the menu, tags, car paint; rename members; specialists in the crew.
 - In-game turf editor: draw, move, rename and delete turfs; turn regions on or off.
 - Sliders for pacing and difficulty (income, wages, counter-attacks, defenders, police).
 
@@ -69,11 +72,8 @@ Build chain, load, notification, a turf circle on the map, overlay.
 - Strongholds: a gang's last turf with its boss, open after 60 % of its turfs; killing the boss breaks the gang or a
   lieutenant takes over with a new personality.
 - Feuds, truces and alliances between gangs; personalities drive who attacks whom.
-- More turfs across Vice City and Leonida; turf value tiers and neighbour bonus.
 
 ## Later
 - Side jobs between wars (debt collection, deliveries, drive-bys that weaken a turf before a war).
-- Bribes and truces to lower heat.
-- A runner perk that collects turf income.
 - Revive downed crew; take control of a crew member.
 - Stats screen and a leaderboard of the gangs.
