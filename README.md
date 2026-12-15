@@ -27,7 +27,7 @@ power of the area. There is no fixed route: pick your fights, your order and you
 Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early development:** see
 [Known limits](#known-limits), the [ROADMAP](ROADMAP.md) and the [design notes](design/DESIGN.md).
 
-<p align="center"><img src="assets/cover.jpg" alt="The crew shoots from the back of a pickup to hold Wonder Whale against a raid by Los Manglares" width="100%"></p>
+<p align="center"><img src="docs/screenshots/crew.jpg" alt="The crew shoots from the back of a pickup to hold Wonder Whale against a raid by Los Manglares" width="100%"></p>
 
 ## Features
 
