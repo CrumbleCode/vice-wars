@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 (in development)
+
+Built, not yet tested in game:
+
+- Real drive-bys: a rival car comes in over the road, slows down past your turf with its people shooting from the
+  windows, then makes a run for it. Kill the driver or wreck the car and they go on on foot; lose sight of it and they
+  got away. Each gang has its own cars (`cars=` under `[gang]` in `gangs/<id>.ini`).
+- Your crew fights the people attacking your turfs too (in 0.4.0 only in wars), and shoots from your car.
+- Wars come in three waves with a breather in between, the lieutenant in the last one.
+- A small crew meets fewer defenders (`scale_to_crew` in `TurfWar.ini`); after losing, a turf is closed to you for two
+  minutes (`cooldown_minutes`). A turf you just took isn't attacked for ten.
+- Attackers have a dot on the map, and the red dot on an attacked turf blinks. Guards stay at their post.
+- Fixed: driving off during an attack and coming back counted as holding the turf.
+- The test option is now two: a raid or a drive-by, at your nearest turf.
+
 ## 0.4.0 (2026-12-14)
 
 - Your gang as a roster: everyone has a name, a tier (Rookie, Soldier, Enforcer, Hitter, Made Man), a trait, a level,

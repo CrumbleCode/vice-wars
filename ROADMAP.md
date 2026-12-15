@@ -42,15 +42,15 @@ Build chain, load, notification, a turf circle on the map, overlay.
 - Hiring by tier, unlocked by rank; armory (12 weapons, 4 vests) per member; a standard kit set with street cred.
 - Orders: with you (wage), home (reserve), guard a turf (no wage, up to 3); hospital instead of death; crew looks.
 
-## Milestone 4: pushback
-- **Top priority: real drive-bys.** A rival car drives through your turf with gang members shooting from the
-  windows, then drives off; you can chase it, shoot the driver or wreck the car. (Built so far: raids and drive-bys
-  with intel warnings and a red dot on the map, but drive-by attackers come on foot.)
-- Counter-attacks on held turfs (rate from heat and size), blinking on the map, income stops, a timer.
-- Defend in person, or your guards fight it out (guards exist since 0.4.0).
-- Raids and drive-bys by rival gangs on your turfs, more of them the worse your standing.
-- Heat per rival gang; a war cooldown per turf.
-- Three waves per takeover, the last with a lieutenant.
+## Milestone 4: pushback (0.4.0 in part, the rest in 0.5.0-dev: built, to be tested in game)
+- Counter-attacks on held turfs, more of them the worse your standing and the more turfs you hold (0.4.0). Standing
+  does the job of heat: there's no second number.
+- Intel that warns you, a blinking dot on the map, no income during an attack (0.4.0).
+- Defend in person with your crew, or your guards fight it out.
+- Real drive-bys: a car with shooters that comes past and gets away unless you stop it.
+- Three waves per takeover, the last with a lieutenant; defenders scaled to your crew.
+- A cooldown per turf after a lost war, and a quiet spell after a won one.
+- To check in game: which way of shooting from a car works, whether the cars find the road and the exit.
 
 ## Milestone 5: gang building (the unlock board)
 - An unlock board with five branches (crew, arsenal, rides, turf, style): order inside a branch, free choice across

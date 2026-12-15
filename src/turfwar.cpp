@@ -31,7 +31,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.4.0";
+constexpr const char* kVersion = "0.5.0-dev";
 
 // ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
 namespace id {
@@ -413,6 +413,8 @@ struct Config {
     int policeAfter = 2;
     int maxAlive = 4;
     float leaveSeconds = 20.f;
+    bool scaleToCrew = true;  // fewer defenders for a small crew
+    int warCooldown = 2;      // minutes before you can try a turf again after losing
     std::string playerGang = "Your Crew";
     std::string playerStyle = "blip_style_companion";
     std::vector<std::string> crewModels{"g_m_m_fap_00", "g_m_m_fap_01", "g_m_m_fap_02"};
@@ -450,6 +452,10 @@ void loadConfig() {
                    "max_alive=4\n"
                    "; seconds you may be outside the turf before the war is lost\n"
                    "leave_seconds=20\n"
+                   "; 1 = a small crew meets fewer defenders (7 at least), 0 = always the number in gangs.txt\n"
+                   "scale_to_crew=1\n"
+                   "; minutes before you can go for the same turf again after losing (0 = at once)\n"
+                   "cooldown_minutes=2\n"
                    "[crew]\n"
                    "; your recruits: ped models (comma separated), their weapon\n"
                    "; (a key from gangs.txt's list) and a hard cap on its size (your rank sets the real size)\n"
@@ -469,6 +475,8 @@ void loadConfig() {
     g_cfg.policeAfter = std::clamp(int(GetPrivateProfileIntW(L"war", L"police_after", 2, ini.c_str())), 0, 5);
     g_cfg.maxAlive = std::clamp(int(GetPrivateProfileIntW(L"war", L"max_alive", 4, ini.c_str())), 1, 12);
     g_cfg.leaveSeconds = float(std::clamp(int(GetPrivateProfileIntW(L"war", L"leave_seconds", 20, ini.c_str())), 5, 300));
+    g_cfg.scaleToCrew = GetPrivateProfileIntW(L"war", L"scale_to_crew", 1, ini.c_str()) != 0;
+    g_cfg.warCooldown = std::clamp(int(GetPrivateProfileIntW(L"war", L"cooldown_minutes", 2, ini.c_str())), 0, 60);
     std::vector<std::string> models;
     for (const std::string& m : split(iniString(ini, L"crew", L"models", "g_m_m_fap_00, g_m_m_fap_01, g_m_m_fap_02"), ','))
         if (!m.empty()) models.push_back(m);
@@ -626,6 +634,7 @@ struct Gang {
     Person boss;
     std::vector<Person> lieutenants;
     std::vector<std::string> names, linesStart, linesWon, linesLost;
+    std::vector<std::string> cars;  // what they do drive-bys in: four doors
 };
 
 struct Turf {
@@ -663,6 +672,15 @@ std::vector<std::string> splitTrim(const std::string& v, char sep) {
     return out;
 }
 
+const char* defaultCars(const std::string& gang) {
+    if (gang == "lowtide") return "emperor, primo";
+    if (gang == "manglares") return "stanier, intruder";
+    if (gang == "gatorroad") return "granger, cavalcade3";
+    if (gang == "bellacqua") return "schafter3, tailgater2";
+    if (gang == "sangre") return "baller2, xls";
+    return "primo, stanier";
+}
+
 void loadProfile(Gang& g) {
     CreateDirectoryW((g_dataDir + L"\\gangs").c_str(), nullptr);
     const std::wstring ini = g_dataDir + L"\\gangs\\" + widen(g.id) + L".ini";
@@ -672,6 +690,7 @@ void loadProfile(Gang& g) {
     for (int i = 0; i < 5; ++i)
         if (pers == kPersonalityNames[i]) g.personality = Personality(i);
     g.bio = iniString(ini, L"gang", L"bio", "");
+    g.cars = splitTrim(iniString(ini, L"gang", L"cars", defaultCars(g.id)), ',');  // optional: vehicle model names
     g.boss.name = iniString(ini, L"boss", L"name", "");
     g.bossNick = iniString(ini, L"boss", L"nickname", "");
     g.boss.model = iniString(ini, L"boss", L"model", g.models.front().c_str());
@@ -1056,7 +1075,7 @@ struct War {
     bool on = false;
     int turf = -1;
     std::string gang;
-    int toSpawn = 0, total = 0, killed = 0;
+    int toSpawn = 0, total = 0, killed = 0, wave = 1;
     Personality mood = Personality::Aggressive;  // the gang's personality, or this war's pick for an unpredictable one
     int spawnMs = 1500, health = 0, accuracy = 0;  // 0: the game's default
     bool lieutenantDown = false, lieutenantCame = false;
@@ -1067,6 +1086,17 @@ struct War {
 } g_war;
 
 std::vector<std::pair<Ped, uint64_t>> g_bodies;  // dead defenders, deleted a while after the war
+std::map<int, uint64_t> g_turfCooldown;  // turf index -> no attack on it before this time
+std::map<int, uint64_t> g_warCooldown;   // turf index -> no new war of yours for it before this time
+
+// Defenders come in three waves: 30 %, 30 % and the rest, the lieutenant last. How many have come by the end of one.
+constexpr int kWaves = 3;
+int waveEnd(int wave) { return wave >= kWaves ? g_war.total : (g_war.total * 3 * wave + 9) / 10; }
+
+int warWait(int turf) {  // seconds until you can go for this turf again
+    const auto it = g_warCooldown.find(turf);
+    return it == g_warCooldown.end() || now() >= it->second ? 0 : int((it->second - now()) / 1000) + 1;
+}
 
 int aliveDefenders() {
     int n = 0;
@@ -1079,7 +1109,8 @@ int aliveDefenders() {
 namespace ca {
 constexpr int AlwaysFight = 7, AlwaysFlee = 8, CanBeOverwhelmed = 15, CanCharge = 16, CanChaseTargetOnFoot = 17,
               DisableFleeFromCombat = 43, DisableReactToBuddyShot = 50, MaintainMinDistanceToTarget = 76,
-              SwitchToAdvanceIfCantFindCover = 96, FriendlyBlocking = 113;
+              SwitchToAdvanceIfCantFindCover = 96, FriendlyBlocking = 113, DoDrivebys = 61, LeaveVehicles = 75,
+              UseVehicle = 115;
 constexpr int MoveWillAdvance = 2, RangeMedium = 1, RangeFar = 2, NeverLoseTarget = 1;
 }  // namespace ca
 
@@ -1241,6 +1272,8 @@ void startWar(int turfIndex) {
     Turf& t = g_turfs[size_t(turfIndex)];
     const Gang* g = gangById(t.owner);
     if (!g) return notifyf("Vice Wars: %s has no known gang", t.name.c_str());
+    if (const int wait = warWait(turfIndex))
+        return notifyf("They're all over %s after the last fight. Give it %d:%02d.", t.name.c_str(), wait / 60, wait % 60);
     g_war = War{};
     g_war.on = true;
     g_war.turf = turfIndex;
@@ -1254,7 +1287,9 @@ void startWar(int turfIndex) {
         case Personality::Expansive: extra = 1, g_war.spawnMs = 1200; break;
         default: break;
     }
-    g_war.total = g_war.toSpawn = g->defenders + extra;
+    const int full = g->defenders + extra;
+    g_war.total = g_war.toSpawn =
+        g_cfg.scaleToCrew ? std::min(full, std::max(7, 6 + 2 * crewAlive() + rankIndex())) : full;
     changeStanding(g->id, -10, "attacked");
     if (g_sentryTurf == turfIndex) {  // the sentries are its first defenders
         for (const Ped& s : g_sentries) {
@@ -1288,10 +1323,10 @@ void startWar(int turfIndex) {
         holdPolice(true);
         g_policeAt = 0;
     }
-    notifyf("War for %s! %s sends %d soldiers.", t.name.c_str(), g->name.c_str(), g_war.total);
+    notifyf("War for %s! %s sends %d soldiers, in %d waves.", t.name.c_str(), g->name.c_str(), g_war.total, kWaves);
     bossSays(*g, g->linesStart, t.name);
-    logf("=== war for %s against %s (%d defenders, %s, max wanted was %d) ===", t.name.c_str(), g->name.c_str(),
-         g_war.total, kPersonalityNames[int(g_war.mood)], g_war.savedMaxWanted);
+    logf("=== war for %s against %s (%d defenders of %d, crew %d, %s, max wanted was %d) ===", t.name.c_str(),
+         g->name.c_str(), g_war.total, full, crewAlive(), kPersonalityNames[int(g_war.mood)], g_war.savedMaxWanted);
 }
 
 void endWar(bool won, const char* why) {
@@ -1310,6 +1345,7 @@ void endWar(bool won, const char* why) {
     const Gang* lg = gangById(g_war.gang);
     g_war.on = false;
     if (won) {
+        g_turfCooldown[g_war.turf] = now() + 10 * 60000;  // time to post guards before anyone comes for it
         changeStanding(g_war.gang, -15, "turf taken");
         t.owner = kPlayerId;
         t.stash = 0.f;
@@ -1326,6 +1362,7 @@ void endWar(bool won, const char* why) {
         if (lg) bossSays(*lg, lg->linesWon, t.name);
     } else {
         notifyf("War for %s lost: %s", t.name.c_str(), why);
+        g_warCooldown[g_war.turf] = now() + uint64_t(g_cfg.warCooldown) * 60000;
         if (lg && strcmp(why, "you gave up") != 0) bossSays(*lg, lg->linesLost, t.name);
     }
     rosterWarEnd(won, g_war.killed);
@@ -1402,7 +1439,17 @@ void updateWar() {
         g_war.defenders.erase(g_war.defenders.begin() + long(i));
         ++g_war.toSpawn;  // comes back near you
     }
-    if (g_war.toSpawn > 0 && !g_war.spawning && aliveDefenders() < g_cfg.maxAlive && t >= g_war.nextSpawn) spawnDefender();
+    // The next wave: when this one is all in and at most one of it is still up, after a breather.
+    const int came = g_war.total - g_war.toSpawn;
+    if (g_war.toSpawn > 0 && g_war.wave < kWaves && !g_war.spawning && came >= waveEnd(g_war.wave) && aliveDefenders() <= 1) {
+        while (g_war.wave < kWaves && came >= waveEnd(g_war.wave)) ++g_war.wave;
+        g_war.nextSpawn = t + 7000;
+        logf("wave %d of %d: %d more", g_war.wave, kWaves, waveEnd(g_war.wave) - came);
+        notifyf("%s wave coming. Catch your breath.", g_war.wave == kWaves ? "Last" : "Next");
+    }
+    if (g_war.toSpawn > 0 && came < waveEnd(g_war.wave) && !g_war.spawning && aliveDefenders() < g_cfg.maxAlive &&
+        t >= g_war.nextSpawn)
+        spawnDefender();
     if (g_war.toSpawn <= 0 && !g_war.spawning && aliveDefenders() == 0) endWar(true, "all defenders down");
 }
 
@@ -1475,7 +1522,7 @@ void sentryTick() {
     float bestGap = 60.f;  // within 60 m of a rival turf's edge
     for (size_t i = 0; i < g_turfs.size(); ++i) {
         const Turf& t = g_turfs[i];
-        if (t.owner == kPlayerId || !gangById(t.owner)) continue;
+        if (t.owner == kPlayerId || !gangById(t.owner) || warWait(int(i))) continue;
         const float gap = dist2d(at, t.center) - t.radius;
         if (gap < bestGap) bestGap = gap, best = int(i);
     }
@@ -2080,7 +2127,7 @@ void rosterTick() {
                         gd.ped = p;
                         applyRecruit(p, *rr);
                         hardenCrew(p);
-                        makeOurs(p);
+                        makeOurs(p, false);  // not in your ped group: its follow task would pull them off their post
                         TASK::TASK_WANDER_IN_AREA(p, tt.center, tt.radius * 0.5f, 2.f, 10.f, FALSE);
                         return;
                     }
@@ -2119,9 +2166,21 @@ struct Attack {
     int dot = 0;
     bool spawning = false;
     std::vector<Ped> people;
+    std::vector<Ped> fallen;  // counted as down
+    // A drive-by's car. In: on its way; Through: slow past the turf, shooting; Out: off at speed; Stopped: it's
+    // wrecked, stuck or without its driver, and they go on on foot. The driver is people[0].
+    enum CarStage { NoCar, In, Through, Out, Stopped } stage = NoCar;
+    Vehicle car;
+    int carBlip = 0, carMisses = 0;
+    std::vector<int> dots;  // map dots on the people on foot, in the order of people (0: none)
+    bool onFoot = false;    // no car could be had: they come on foot
+    bool passed = false;    // it got to the turf
+    bool tellsDriveable = false, roaming = false, reordered = false;
+    Vector3 via{}, out{};   // the road at the turf, and the one it leaves by
+    float nearest = 1e9f;
+    uint64_t stageAt = 0, carAt = 0, stillSince = 0;
 } g_attack;
 uint64_t g_nextAttackRoll = 0, g_lastAttackEnd = 0;
-std::map<int, uint64_t> g_turfCooldown;  // turf index -> no attack before this time
 
 void loadIntel() { g_intel = std::clamp(iniInt(g_dataDir + L"\\save.ini", L"defense", L"intel", 0), 0, kIntelCount - 1); }
 void buyIntel(int level) {
@@ -2148,13 +2207,136 @@ int guardPower(const std::string& turf, int* count) {
     return power;
 }
 
+// Fight orders that don't cut into a fight that's going on: a new target, or the same one again only when the ped
+// stands still, doesn't shoot and isn't near its target (IS_PED_IN_COMBAT says no even while they shoot).
+struct FightOrder {
+    Ped ped, target;
+    uint64_t at = 0;
+    Vector3 pos{};
+};
+std::vector<FightOrder> g_orders;
+void orderFight(const Ped& p, const Ped& target) {
+    FightOrder* o = nullptr;
+    for (FightOrder& x : g_orders)
+        if (x.ped == p) o = &x;
+    if (!o) {
+        g_orders.push_back({});
+        o = &g_orders.back();
+        o->ped = p;
+    }
+    const Vector3 at = coords(p);
+    const uint64_t t = now();
+    if (o->target == target) {
+        if (t - o->at < 6000) return;
+        const bool busy = PED::IS_PED_SHOOTING(p) || dist2d(at, coords(target)) < 15.f || dist2d(at, o->pos) > 1.5f;
+        o->at = t, o->pos = at;
+        if (busy) return;
+    }
+    o->target = target, o->at = t, o->pos = at;
+    vh::invoke<void>(id::TASK_COMBAT_PED, p, target, 0u, 0, 0, 0);
+}
+
+// Shooting from a car. Three ways to ask for it, none of them seen in this game yet: the one in use is dropped for the
+// next when nobody fires within 5 s, and the log says which one works. 0: TASK_DRIVE_BY (GTA V's burst pattern for
+// drive-bys), 1: TASK_VEHICLE_SHOOT_AT_PED, 2: plain combat with leaving the car turned off (rivals only: it could
+// still make them get out).
+struct CarShooter {
+    Ped ped, target;
+    int way = -1;
+    bool fired = false;
+    uint64_t at = 0, shotAt = 0;
+};
+std::vector<CarShooter> g_carShooters;
+int g_carWay = 0;
+bool g_carWaySure = false;
+
+void shootFromCar(const Ped& p, const Ped& target, bool rival) {
+    CarShooter* c = nullptr;
+    for (CarShooter& x : g_carShooters)
+        if (x.ped == p) c = &x;
+    if (!c) {
+        g_carShooters.push_back({});
+        c = &g_carShooters.back();
+        c->ped = p;
+    }
+    const uint64_t t = now();
+    const int ways = rival ? 3 : 2;
+    if (c->way < 0) c->way = g_carWay % ways;
+    if (c->target == target && c->at) {
+        if (t - c->at < 5000 || t - c->shotAt < 4000) return;
+        const bool sure = g_carWaySure && c->way == g_carWay;
+        if (!c->fired && !sure && dist2d(coords(p), coords(target)) < 60.f) {
+            logf("car shooting: way %d gave no shots, trying the next", c->way);
+            c->way = (c->way + 1) % ways;
+            if (!g_carWaySure) g_carWay = c->way;
+        }
+    }
+    c->target = target, c->at = t, c->fired = false;
+    if (c->way == 0) TASK::TASK_DRIVE_BY(p, target, Entity{}, Vector3{}, 120.f, 50, TRUE, 0xD31265F2u);
+    else if (c->way == 1) TASK::TASK_VEHICLE_SHOOT_AT_PED(p, target, 100.f);
+    else vh::invoke<void>(id::TASK_COMBAT_PED, p, target, 0u, 0, 0, 0);
+}
+bool stopCarShooting(const Ped& p) {  // true when it was shooting from a car
+    for (size_t i = 0; i < g_carShooters.size(); ++i)
+        if (g_carShooters[i].ped == p) {
+            g_carShooters.erase(g_carShooters.begin() + long(i));
+            return true;
+        }
+    return false;
+}
+void watchCarShooters() {  // every frame: a shot lasts one or two
+    for (CarShooter& c : g_carShooters)
+        if (exists(c.ped) && PED::IS_PED_SHOOTING(c.ped)) {
+            c.shotAt = now();
+            if (!c.fired && !g_carWaySure) {
+                logf("car shooting: way %d works", c.way);
+                g_carWay = c.way;
+                g_carWaySure = true;
+            }
+            c.fired = true;
+        }
+}
+
+// Cars the attacks leave behind: gone once you're well away (you may have taken one).
+std::vector<Vehicle> g_oldCars;
+void clearOldCars() {
+    for (size_t i = g_oldCars.size(); i-- > 0;) {
+        if (exists(g_oldCars[i]) && dist2d(coords(g_oldCars[i]), coords(me())) < 150.f) continue;
+        deleteEntity(g_oldCars[i]);
+        g_oldCars.erase(g_oldCars.begin() + long(i));
+    }
+}
+
+// The attackers off the books: the living go now, bodies in 15 s, the car when you're away from it. Guards go back to
+// walking their turf.
+void dropAttackers() {
+    removeBlip(g_attack.carBlip);
+    for (int& b : g_attack.dots) removeBlip(b);
+    g_attack.dots.clear();
+    for (const Ped& p : g_attack.people) g_bodies.push_back({p, now() + (isKilled(p) ? 15000 : 0)});
+    g_attack.people.clear();
+    if (g_attack.car.valid()) g_oldCars.push_back(g_attack.car);
+    g_attack.car = Vehicle{};
+    g_attack.stage = Attack::NoCar;
+    g_orders.clear();
+    for (size_t i = g_carShooters.size(); i-- > 0;) {
+        bool crew = false;
+        for (const CrewMember& c : g_crew) crew = crew || c.ped == g_carShooters[i].ped;
+        if (!crew) g_carShooters.erase(g_carShooters.begin() + long(i));
+    }
+    for (const Guard& gd : g_guards) {
+        if (!gd.ped.valid() || !exists(gd.ped) || isKilled(gd.ped)) continue;
+        const Turf& t = g_turfs[gd.turf];
+        TASK::TASK_WANDER_IN_AREA(gd.ped, t.center, t.radius * 0.5f, 2.f, 10.f, FALSE);
+    }
+}
+
 void endAttack(bool held) {
     Turf& t = g_turfs[size_t(g_attack.turf)];
     const Gang* g = gangById(g_attack.gang);
     const std::string who = g ? g->name : "A rival";
     removeBlip(g_attack.dot);
-    for (const Ped& p : g_attack.people) g_bodies.push_back({p, now() + (isKilled(p) ? 15000 : 0)});
-    g_attack.people.clear();
+    dropAttackers();
     if (held) {
         const int cred = 5 + g_attack.down;
         addCred(cred, "turf held");
@@ -2203,11 +2385,21 @@ void resolveAway() {
     endAttack(held);
 }
 
-void planAttack(bool force = false) {
+enum class Force { No, Raid, DriveBy };  // the menu's test options
+void planAttack(Force want = Force::No) {
+    const bool force = want != Force::No;
     std::vector<int> mine;
     for (size_t i = 0; i < g_turfs.size(); ++i) {
         const auto cd = g_turfCooldown.find(int(i));
-        if (g_turfs[i].owner == kPlayerId && (cd == g_turfCooldown.end() || now() >= cd->second)) mine.push_back(int(i));
+        if (g_turfs[i].owner == kPlayerId && (force || cd == g_turfCooldown.end() || now() >= cd->second))
+            mine.push_back(int(i));
+    }
+    if (force && !mine.empty()) {  // a test: where you are
+        const Vector3 at = coords(me());
+        std::sort(mine.begin(), mine.end(), [&](int a, int b) {
+            return dist2d(at, g_turfs[size_t(a)].center) < dist2d(at, g_turfs[size_t(b)].center);
+        });
+        mine.resize(1);
     }
     if (mine.empty() || g_gangs.empty()) return;
     std::vector<const Gang*> able;
@@ -2225,8 +2417,8 @@ void planAttack(bool force = false) {
     g_attack = Attack{};
     g_attack.turf = mine[size_t(irand(int(mine.size())))];
     g_attack.gang = g.id;
-    g_attack.raid = irand(3) != 0;
-    g_attack.size = g_attack.raid ? std::clamp(g.defenders / 2, 4, 8) : 3;
+    g_attack.raid = force ? want == Force::Raid : irand(3) != 0;
+    g_attack.size = g_attack.raid ? std::clamp(g.defenders / 2, 4, 8) : rankIndex() >= 4 ? 4 : 3;  // or a car full
     const int warn = force ? std::max(30, kIntel[g_intel].warnSeconds) : kIntel[g_intel].warnSeconds;
     const Turf& t = g_turfs[size_t(g_attack.turf)];
     g_attack.startsAt = now() + uint64_t(warn) * 1000;
@@ -2278,12 +2470,233 @@ void spawnAttacker() {
             setupDefender(p, *g, false);  // armed, aggressive, ignores events
             TASK::TASK_WANDER_IN_AREA(p, t.center, t.radius * 0.4f, 1.f, 2.f, FALSE);
             g_attack.people.push_back(p);
+            g_attack.dots.push_back(addPedBlip(p));
             ++g_attack.spawned;
             logf("attacker %d/%d in, %.0f m from you", g_attack.spawned, g_attack.size, dist2d(pos, coords(me())));
         }
         g_attack.nextSpawn = now() + 700;
         g_attack.spawning = false;
     });
+}
+
+// The road nearest PROBE: a point and which way it runs (radians).
+bool roadNode(const Vector3& probe, Vector3* pos, float* dir) {
+    alignas(16) float p[8] = {};
+    alignas(16) float h[4] = {};
+    if (!PATHFIND::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(probe, reinterpret_cast<Any>(p), reinterpret_cast<Any>(h), 1, 3.f, FALSE))
+        return false;
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2]) || !std::isfinite(h[0])) return false;
+    if (std::hypot(p[0], p[1]) < 1.f) return false;
+    *pos = vec(p[0], p[1], p[2]);
+    *dir = std::fabs(h[0]) > 6.3f ? h[0] * 0.017453293f : h[0];  // degrees, as in GTA V, or radians
+    return true;
+}
+
+// Where the car starts (a road 90-260 m out, you not near and preferably not looking), passes and leaves.
+bool carRoute(const Turf& t, Vector3* from, float* face, Vector3* via, Vector3* out) {
+    const Vector3 at = coords(me());
+    const Vector3 c = vec(t.center.x, t.center.y, dist2d(at, t.center) < 200.f ? at.z : t.center.z);
+    float h;
+    if (!roadNode(c, via, &h) || dist2d(*via, t.center) > t.radius + 60.f) return false;
+    for (int tries = 0; tries < 24; ++tries) {
+        const float a = frand(0.f, 6.2831853f), r = frand(130.f, 190.f);
+        const float dx = -std::sin(a), dy = std::cos(a);
+        Vector3 f;
+        if (!roadNode(vec(via->x + dx * r, via->y + dy * r, via->z), &f, &h)) continue;
+        if (dist2d(f, *via) < 90.f || dist2d(f, *via) > 260.f || dist2d(f, at) < 70.f) continue;
+        if (tries < 16 && dist2d(f, at) < 160.f && CAM::IS_SPHERE_VISIBLE(vec(f.x, f.y, f.z + 1.f), 2.f)) continue;
+        Vector3 o;
+        float oh;
+        if (!roadNode(vec(via->x - dx * 230.f, via->y - dy * 230.f, via->z), &o, &oh) || dist2d(o, *via) < 100.f) {
+            if (tries < 20) continue;
+            o = f;  // a dead end: back the way it came
+        }
+        const float ahead = (via->x - f.x) * -std::sin(h) + (via->y - f.y) * std::cos(h);
+        *from = f, *face = ahead < 0.f ? h + 3.1415927f : h, *out = o;
+        return true;
+    }
+    return false;
+}
+
+constexpr int kDriveFast = 786468 | 512;  // GTA V's driving flags: round traffic, no red lights, oncoming lane allowed
+void driveTo(const Ped& driver, const Vehicle& car, const Vector3& to, float speed) {
+    TASK::TASK_VEHICLE_DRIVE_TO_COORD(driver, car, to, speed, 1, 0, kDriveFast, 8.f, -1.f);
+    TASK::SET_DRIVE_TASK_CRUISE_SPEED(driver, speed);
+}
+
+// A weapon that works from a car window: the gang's pistols and SMGs, else a Klose K17.
+uint32_t windowWeapon(const Gang& g) {
+    std::vector<uint32_t> ok;
+    for (uint32_t w : g.weapons)
+        for (uint32_t k : {0x63701876u, 0xA0F6D6A7u, 0xB0942FB7u, 0x5875B5DCu, 0x9B877501u, 0x42A2194Au})
+            if (w == k) ok.push_back(w);
+    return ok.empty() ? 0x5875B5DCu : ok[size_t(irand(int(ok.size())))];
+}
+
+void carMissed(const char* why) {
+    ++g_attack.carMisses;
+    logf("drive-by: no car (%s), try %d", why, g_attack.carMisses);
+    if (g_attack.carMisses >= 4) {
+        g_attack.onFoot = true;
+        g_attack.endsAt = now() + 75000;
+        logf("drive-by: they come on foot");
+    }
+    g_attack.nextSpawn = now() + 1500;
+    g_attack.spawning = false;
+}
+
+void spawnCar() {
+    g_attack.spawning = true;
+    post([] {
+        const Gang* g = gangById(g_attack.gang);
+        if (g_attack.phase != Attack::Live || !g) {
+            g_attack.spawning = false;
+            return;
+        }
+        const Turf& t = g_turfs[size_t(g_attack.turf)];
+        Vector3 from, via, out;
+        float face = 0.f;
+        if (!carRoute(t, &from, &face, &via, &out)) return carMissed("no road found");
+        const std::string model = g->cars.empty() ? "primo" : g->cars[size_t(irand(int(g->cars.size())))];
+        const uint64_t key = modelKey(model);
+        if (!loadModel(key, 4000)) logf("car %s not loaded in time, trying anyway", model.c_str());
+        Vehicle car;
+        const bool made = spawnVehicle(key, vec(from.x, from.y, from.z + 1.f), face, &car) && car.valid();
+        vh::invoke<void>(id::SET_MODEL_AS_NO_LONGER_NEEDED, key);
+        if (!made) return carMissed(model.c_str());
+        vh::invoke<void>(id::SET_ENTITY_VISIBLE, car, TRUE);
+        vh::invoke<void>(id::SET_ENTITY_AS_MISSION_ENTITY, car, TRUE, TRUE);
+        std::vector<Ped> people;
+        for (int i = 0; i < g_attack.size; ++i) {
+            Ped p;
+            const Vector3 beside = vec(from.x + 3.f + float(i), from.y + 3.f, from.z + 0.5f);
+            if (!makePed(g->models[size_t(irand(int(g->models.size())))], beside, face, &p)) {
+                if (i == 0) break;  // no driver, no drive-by
+                continue;
+            }
+            setupDefender(p, *g, false);
+            TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
+            const uint32_t w = windowWeapon(*g);
+            if (giveWeapon(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
+            PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::DoDrivebys, TRUE);
+            PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::UseVehicle, TRUE);
+            PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::LeaveVehicles, FALSE);  // not until theirs is done for
+            const int seat = int(people.size()) - 1;                      // -1: the driver
+            PED::SET_PED_INTO_VEHICLE(p, car, seat);
+            WAIT(50);
+            if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, seat) != p) {
+                logf("drive-by: seat %d of %s not taken", seat, model.c_str());
+                deleteEntity(p);
+                if (i == 0) break;
+                continue;
+            }
+            people.push_back(p);
+        }
+        if (people.size() < 2 || g_attack.phase != Attack::Live) {
+            for (const Ped& p : people) deleteEntity(p);
+            deleteEntity(car);
+            if (g_attack.phase == Attack::Live) return carMissed("no crew in it");
+            g_attack.spawning = false;
+            return;
+        }
+        VEHICLE::SET_VEHICLE_ENGINE_ON(car, TRUE, TRUE, FALSE);
+        PED::SET_DRIVER_ABILITY(people[0], 1.f);
+        PED::SET_DRIVER_AGGRESSIVENESS(people[0], 0.8f);
+        driveTo(people[0], car, via, 20.f);
+        g_attack.people = people;
+        g_attack.dots.assign(people.size(), 0);
+        g_attack.size = g_attack.spawned = int(people.size());
+        g_attack.car = car;
+        g_attack.via = via, g_attack.out = out;
+        g_attack.tellsDriveable = VEHICLE::IS_VEHICLE_DRIVEABLE(car, FALSE, FALSE) != FALSE;
+        g_attack.carBlip = addPedBlip(car);
+        g_attack.stage = Attack::In;
+        g_attack.stageAt = g_attack.carAt = g_attack.stillSince = now();
+        g_attack.spawning = false;
+        logf("drive-by: %s with %zu, %.0f m from you, %.0f m to the turf, driveable reads %d", model.c_str(), people.size(),
+             dist2d(from, coords(me())), dist2d(from, via), int(g_attack.tellsDriveable));
+    });
+}
+
+void setStage(Attack::CarStage s, const char* why) {
+    static const char* names[] = {"no car", "in", "through", "out", "stopped"};
+    logf("drive-by: %s -> %s (%s)", names[g_attack.stage], names[s], why);
+    g_attack.stage = s;
+    g_attack.stageAt = g_attack.stillSince = now();
+    g_attack.reordered = false;
+}
+
+// The car, four times a second. True when the attack ended.
+bool carTick(const Turf& turf, const Vector3& at) {
+    Attack& a = g_attack;
+    if (a.stage == Attack::NoCar || a.stage == Attack::Stopped || a.people.empty()) return false;
+    const uint64_t t = now();
+    const Ped driver = a.people[0];
+    const bool there = exists(a.car);
+    if (there && ENTITY::GET_ENTITY_SPEED(a.car) > 1.5f) a.stillSince = t;
+    const char* why = nullptr;
+    if (!there) why = "the car is gone";
+    else if (isKilled(driver)) why = "the driver is down";
+    else if (a.tellsDriveable && !VEHICLE::IS_VEHICLE_DRIVEABLE(a.car, FALSE, FALSE)) why = "wrecked";
+    else if (!PED::IS_PED_IN_ANY_VEHICLE(driver, FALSE, FALSE, FALSE)) why = "the driver got out";
+    else if (t - a.stillSince > 11000) why = "stuck";
+    if (why) {
+        setStage(Attack::Stopped, why);
+        removeBlip(a.carBlip);
+        int left = 0;
+        for (size_t i = 0; i < a.people.size(); ++i) {
+            const Ped p = a.people[i];
+            stopCarShooting(p);
+            if (!exists(p) || isKilled(p)) continue;
+            PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::LeaveVehicles, TRUE);
+            TASK::TASK_LEAVE_ANY_VEHICLE(p, 0, 0);
+            a.dots[i] = addPedBlip(p);
+            ++left;
+        }
+        a.nextOrders = t + 2500;  // out first, then fight
+        a.endsAt = t + 120000;
+        if (left > 0) notifyf("Their car isn't going anywhere. Finish it!");
+        return false;
+    }
+    const Vector3 cp = coords(a.car);
+    const float d = dist2d(cp, a.via);
+    if (t - a.stillSince > 5000 && !a.reordered) {  // held up: ask again, once a stage
+        a.reordered = true;
+        logf("drive-by: standing still, driving order again");
+        driveTo(driver, a.car, a.stage == Attack::Out ? a.out : a.via, a.stage == Attack::Through ? 10.f : 22.f);
+    }
+    if (a.stage == Attack::In) {
+        if (d < turf.radius + 35.f) {
+            a.passed = true;
+            setStage(Attack::Through, "at the turf");
+            TASK::SET_DRIVE_TASK_CRUISE_SPEED(driver, 10.f);
+        } else if (t - a.stageAt > 75000) {
+            setStage(Attack::Out, "never got there");
+            driveTo(driver, a.car, a.out, 26.f);
+        }
+    } else if (a.stage == Attack::Through) {
+        a.nearest = std::min(a.nearest, d);
+        if (d < 14.f || d > a.nearest + 15.f || t - a.stageAt > 25000) {
+            setStage(Attack::Out, "past the turf");
+            driveTo(driver, a.car, a.out, 26.f);
+            notifyf("They're making a run for it. Stop that car!");
+        }
+    } else {  // Out
+        if (!a.roaming && (dist2d(cp, a.out) < 30.f || t - a.stageAt > 40000)) {
+            a.roaming = true;
+            TASK::TASK_VEHICLE_DRIVE_WANDER(driver, a.car, 26.f, Hash(kDriveFast), FALSE);
+            TASK::SET_DRIVE_TASK_CRUISE_SPEED(driver, 26.f);
+        }
+        const bool lostThem = dist2d(cp, at) > 260.f && dist2d(cp, turf.center) > turf.radius + 130.f;
+        if (lostThem || t - a.carAt > 240000) {
+            logf("drive-by: got away, %.0f m from you", dist2d(cp, at));
+            for (const Ped& p : a.people)
+                if (!isKilled(p)) deleteEntity(p);
+            endAttack(!a.passed);
+            return true;
+        }
+    }
+    return false;
 }
 
 void attackTick() {
@@ -2296,7 +2709,7 @@ void attackTick() {
     Turf& turf = g_turfs[size_t(g_attack.turf)];
     if (turf.owner != kPlayerId) {  // no longer yours (reset, edited): call it off
         removeBlip(g_attack.dot);
-        for (const Ped& p : g_attack.people) g_bodies.push_back({p, now()});
+        dropAttackers();
         g_attack = Attack{};
         return;
     }
@@ -2320,10 +2733,14 @@ void attackTick() {
         if (t >= g_attack.endsAt) resolveAway();
         return;
     }
-    // Live.
-    if (away > 450.f && !g_attack.spawning) {  // you left: decided on strength
-        for (const Ped& p : g_attack.people) g_bodies.push_back({p, now()});
-        g_attack.people.clear();
+    // Live. The dot blinks.
+    if (g_attack.dot) vh::invoke<uint64_t>(id::SET_BLIP_SCALE, g_attack.dot, t / 500 % 2 ? 1.5f : 0.9f);
+    if (carTick(turf, at)) return;
+    const bool chasing = g_attack.car.valid() && exists(g_attack.car) && dist2d(coords(g_attack.car), at) < 300.f;
+    if (away > 450.f && !g_attack.spawning && !chasing) {  // you left: decided on strength
+        dropAttackers();
+        g_attack.size = std::max(1, g_attack.size - g_attack.down);  // come back, and the rest of them are there again
+        g_attack.down = g_attack.spawned = 0;
         g_attack.phase = Attack::Away;
         g_attack.endsAt = std::max(g_attack.endsAt, t + 30000);
         return;
@@ -2336,19 +2753,31 @@ void attackTick() {
         if (isKilled(p)) continue;
         ++alive;
     }
-    int down = 0;
-    for (const Ped& p : g_attack.people) down += exists(p) && isKilled(p);
-    if (down > g_attack.down) {
-        addCred(g_eco.killCred * (down - g_attack.down), "kill");
-        g_attack.down = down;
+    for (size_t i = 0; i < g_attack.people.size(); ++i) {
+        const Ped p = g_attack.people[i];
+        if (!exists(p) || !isKilled(p)) continue;
+        if (std::find(g_attack.fallen.begin(), g_attack.fallen.end(), p) != g_attack.fallen.end()) continue;
+        g_attack.fallen.push_back(p);
+        removeBlip(g_attack.dots[i]);
+        ++g_attack.down;
+        addCred(g_eco.killCred, "kill");
+        creditKill(p);
+        for (const Guard& gd : g_guards)
+            if (gd.ped.valid() && exists(gd.ped) && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(p, gd.ped, TRUE, FALSE)) {
+                if (Recruit* r = recruitById(gd.rid)) ++r->kills, addXp(*r, 12);
+                break;
+            }
     }
-    if (g_attack.spawned < g_attack.size && !g_attack.spawning && t >= g_attack.nextSpawn) spawnAttacker();
+    if (g_attack.spawned < g_attack.size && !g_attack.spawning && t >= g_attack.nextSpawn) {
+        if (g_attack.raid || g_attack.onFoot) spawnAttacker();
+        else spawnCar();
+    }
     if (g_attack.spawned >= g_attack.size && alive == 0 && !g_attack.spawning) return endAttack(true);
-    // orders every 2 s: attackers go for the nearest of you, your crew and the guards; guards fight back
+    // orders every second: attackers go for the nearest of you, your crew and the guards; guards fight back
     if (t >= g_attack.nextOrders) {
-        g_attack.nextOrders = t + 2000;
+        g_attack.nextOrders = t + 1000;
         std::vector<Ped> ours;
-        if (away < 150.f && !isDead(me())) ours.push_back(me());
+        if ((away < 150.f || chasing) && !isDead(me())) ours.push_back(me());
         for (const CrewMember& c : g_crew)
             if (c.deadAt == 0 && exists(c.ped)) ours.push_back(c.ped);
         for (const Guard& gd : g_guards)
@@ -2360,8 +2789,9 @@ void attackTick() {
             float bd = 120.f;
             for (const Ped& o : ours)
                 if (dist2d(pp, coords(o)) < bd) bd = dist2d(pp, coords(o)), best = o;
-            if (best.valid() && !vh::invoke<bool>(id::IS_PED_IN_COMBAT, p, best))
-                vh::invoke<void>(id::TASK_COMBAT_PED, p, best, 0u, 0, 0, 0);
+            if (!best.valid()) continue;
+            if (!PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) orderFight(p, best);
+            else if (g_attack.stage != Attack::Stopped && p != g_attack.people[0] && bd < 80.f) shootFromCar(p, best, true);
         }
         for (const Guard& gd : g_guards) {
             if (!gd.ped.valid() || !exists(gd.ped) || isKilled(gd.ped) || gd.turf != size_t(g_attack.turf)) continue;
@@ -2370,8 +2800,7 @@ void attackTick() {
             float bd = 90.f;
             for (const Ped& p : g_attack.people)
                 if (exists(p) && !isKilled(p) && dist2d(gp, coords(p)) < bd) bd = dist2d(gp, coords(p)), best = p;
-            if (best.valid() && !vh::invoke<bool>(id::IS_PED_IN_COMBAT, gd.ped, best))
-                vh::invoke<void>(id::TASK_COMBAT_PED, gd.ped, best, 0u, 0, 0, 0);
+            if (best.valid()) orderFight(gd.ped, best);
         }
     }
     // a raid takes the turf when its people hold it: nobody of yours standing in it, you not in it
@@ -2383,7 +2812,9 @@ void attackTick() {
         else if (!g_attack.holdSince) g_attack.holdSince = t;
         if (g_attack.holdSince && t - g_attack.holdSince > 120000) return endAttack(false);
     }
-    if (!g_attack.raid && t >= g_attack.endsAt) {  // the drive-by is over: they leave with what they got
+    const bool driving = g_attack.stage != Attack::NoCar && g_attack.stage != Attack::Stopped;  // carTick ends that one
+    const bool carComing = !g_attack.onFoot && g_attack.stage == Attack::NoCar;                 // still being made
+    if (!g_attack.raid && !driving && !carComing && !g_attack.spawning && t >= g_attack.endsAt) {  // the drive-by is over: they leave with what they got
         if (alive > 0) endAttack(false);
         else endAttack(true);
     }
@@ -2407,6 +2838,9 @@ bool attackHud(char* a, size_t na, char* b, size_t nb) {
     if (g_attack.holdSince) {
         const int s = std::max(0, 120 - int((n - g_attack.holdSince) / 1000));
         snprintf(b, nb, "They hold it! Lost in %d:%02d  |  %.0f m away", s / 60, s % 60, dist2d(coords(me()), t.center));
+    } else if (g_attack.stage != Attack::Stopped && g_attack.car.valid() && exists(g_attack.car)) {
+        snprintf(b, nb, "%s %.0f m away  |  %d in it", g_attack.stage == Attack::Out ? "Getting away! Car" : "Car",
+                 dist2d(coords(me()), coords(g_attack.car)), std::max(0, g_attack.size - g_attack.down));
     } else {
         snprintf(b, nb, "%d of them  |  %.0f m away", std::max(0, g_attack.size - g_attack.down), dist2d(coords(me()), t.center));
     }
@@ -2428,6 +2862,22 @@ Ped nearestDefender(const Vector3& pos) {
         if (d.down || !exists(d.ped)) continue;
         const float dd = dist2d(pos, coords(d.ped));
         if (dd < bd) bd = dd, best = d.ped;
+    }
+    return best;
+}
+
+bool crewFighting() { return g_war.on || g_attack.phase == Attack::Live; }
+
+// Who the crew fights: the war's defenders, or the people attacking a turf of yours (not further than 90 m off).
+Ped nearestFoe(const Vector3& pos) {
+    if (g_war.on) return nearestDefender(pos);
+    Ped best;
+    if (g_attack.phase != Attack::Live) return best;
+    float bd = 90.f;
+    for (const Ped& p : g_attack.people) {
+        if (!exists(p) || isKilled(p)) continue;
+        const float d = dist2d(pos, coords(p));
+        if (d < bd) bd = d, best = p;
     }
     return best;
 }
@@ -2489,11 +2939,21 @@ void updateCrew() {
             continue;
         }
 
-        // In a war: fight a defender, the one it has until that one is down or far, then the nearest. Out of your
+        // In your car, with someone to shoot at: from the window.
+        if (veh.valid() && PED::GET_VEHICLE_PED_IS_USING(c.ped, FALSE) == veh) {
+            const Ped foe = nearestFoe(at);
+            if (foe.valid() && dist2d(at, coords(foe)) < 70.f) {
+                shootFromCar(c.ped, foe, false);
+                continue;
+            }
+        }
+        if (stopCarShooting(c.ped)) TASK::CLEAR_PED_TASKS(c.ped, FALSE, FALSE), c.following = false;
+
+        // In a war or an attack: fight a defender, the one it has until that one is down or far, then the nearest. Out of your
         // ped group while fighting (its follow task would cancel the fight); back in after.
-        if (g_war.on && !veh.valid()) {
+        if (crewFighting() && !veh.valid()) {
             Ped foe = c.target;
-            if (!foe.valid() || !exists(foe) || isKilled(foe) || dist2d(at, coords(foe)) > 70.f) foe = nearestDefender(at);
+            if (!foe.valid() || !exists(foe) || isKilled(foe) || dist2d(at, coords(foe)) > 70.f) foe = nearestFoe(at);
             if (foe.valid()) {
                 if (PED::IS_PED_GROUP_MEMBER(c.ped, PED::GET_PED_GROUP_INDEX(m), FALSE)) PED::REMOVE_PED_FROM_GROUP(c.ped);
                 if (c.riding) TASK::TASK_LEAVE_ANY_VEHICLE(c.ped, 0, 0), c.riding = false;
@@ -2560,7 +3020,6 @@ void updateCrew() {
     }
 }
 
-bool crewFighting() { return g_war.on || g_attack.phase == Attack::Live; }
 uint64_t g_nextCrewSide = 0;
 void keepCrewOurs() {
     if (now() < g_nextCrewSide) return;
@@ -3031,8 +3490,11 @@ std::vector<Item> menuItems(int here) {
     }
 
     if (g_cfg.testAttacks && g_attack.phase == Attack::None && playerTurfCount() > 0)
-        items.push_back(action("Test: an attack", "A rival comes for one of your turfs: warning, red dot, then the attack. (TurfWar.ini [debug] test_attacks=1)",
-                               [] { planAttack(true); }));
+        items.push_back(action("Test: a raid", "A rival comes for your nearest turf: warning, red dot, then the attack. (TurfWar.ini [debug] test_attacks=1)",
+                               [] { planAttack(Force::Raid); }));
+    if (g_cfg.testAttacks && g_attack.phase == Attack::None && playerTurfCount() > 0)
+        items.push_back(action("Test: a drive-by", "A rival car comes past your nearest turf, shooting from the windows, after a 30 s warning.",
+                               [] { planAttack(Force::DriveBy); }));
 
     items.push_back(header("RIVALS"));
     for (const Gang& g : g_gangs) {
@@ -3279,9 +3741,10 @@ void drawHud(int here) {
                 static const char* dirs[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
                 const float deg = std::atan2(closest.x - at.x, closest.y - at.y) * 57.29578f;  // 0 = north (+y), clockwise
                 const int k = int(std::lround((deg < 0 ? deg + 360.f : deg) / 45.f)) % 8;
-                snprintf(b, sizeof(b), "Enemies left: %d  |  nearest %.0f m %s", g_war.total - g_war.killed, best, dirs[k]);
+                snprintf(b, sizeof(b), "Wave %d/%d  |  %d left  |  nearest %.0f m %s", g_war.wave, kWaves,
+                         g_war.total - g_war.killed, best, dirs[k]);
             } else {
-                snprintf(b, sizeof(b), "Enemies left: %d  (more coming)", g_war.total - g_war.killed);
+                snprintf(b, sizeof(b), "Wave %d/%d  |  %d left  (more coming)", g_war.wave, kWaves, g_war.total - g_war.killed);
             }
         }
         drawPanel("VICE WARS", a, b, 0xFF4747FF);
@@ -3381,6 +3844,7 @@ void mainFiber() {
             attackTick();
             keepCrewOurs();
             clearBodies(false);
+            clearOldCars();
             saveBlipList();
             static uint64_t nextSave = 0;
             if (now() >= nextSave) nextSave = now() + 5000, saveBank();
@@ -3388,6 +3852,7 @@ void mainFiber() {
             static uint64_t nextSurveySave = 0;
             if (now() >= nextSurveySave) nextSurveySave = now() + 30000, survey::save();
         }
+        watchCarShooters();
         if (!g_menuOpen) drawHud(here);  // the menu shows the same, and would overlap
         drawSentryTags();
         drawToasts();
