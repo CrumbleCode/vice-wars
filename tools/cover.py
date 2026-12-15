@@ -1,6 +1,6 @@
 """Make the cover images: python tools/cover.py <screenshot> <stacked logo.png>
 
-assets/cover.jpg   1280x860, top of the README
+assets/cover.jpg   1280x720 (16:9), first image in aVIary
 assets/social.jpg  1280x640 (2:1), GitHub's social preview (Settings > General > Social preview)
 
 The crops keep the game's HUD out of the picture; the logo sits centred above the car, on a darker sky.
@@ -13,7 +13,7 @@ from PIL import Image, ImageChops, ImageEnhance, ImageFilter
 ASSETS = pathlib.Path(__file__).resolve().parent.parent / "assets"
 # name, size, crop in the screenshot, logo height and top (share of the image), where the dark top ends
 COVERS = (
-    ("cover.jpg", (1280, 860), (278, 18, 1188, 629), 0.60, 0.02, 0.45),
+    ("cover.jpg", (1280, 720), (278, 67, 1278, 629), 0.57, 0.02, 0.45),
     ("social.jpg", (1280, 640), (278, 112, 1280, 613), 0.54, 0.025, 0.42),
 )
 # video compression left dark squares in this shot: covered with the same surface next to them (box, x shift)
