@@ -41,6 +41,8 @@ Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early devel
 - **Specialists**: people who stay with you get loyal, and can learn a trade: a medic, weapon dealers, a mechanic and more.
   Their trade only counts while they walk with you.
 - **Backup**: call a car with your people when a fight goes wrong.
+- **Cars**: have one brought round, or buy one for a turf. It waits there for you, and comes back when you lose it or wreck it.
+  Everything has four doors, and in a pickup the rest of your crew rides in the bed.
 - **Turf wars**: start one in a rival turf. The gang's soldiers come at you in three waves, the last
   with a named lieutenant; every gang has its own strength. Take them all down and the turf is yours. You lose if you die or leave the turf for 20 seconds.
   The police stay out of it while it lasts, and show up afterwards.

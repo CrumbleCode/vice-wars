@@ -4,7 +4,7 @@
   https://github.com/0x000NULL/vicehook): `LICENSE-vicehook`.
 - `third_party/vicehook-sdk/inc/natives.h` is adapted by ViceHook from the GTA VI NativeDB of ScriptHook VI
   (https://github.com/modpapi/scripthook-vi), CC BY 4.0: `LICENSE-nativedb`.
-- The map-circle blip natives and their arguments follow Leonida Undead (MIT, ssyst3mfr,
+- The map-circle blip natives and their arguments, and how a bone is asked for, follow Leonida Undead (MIT, ssyst3mfr,
   https://github.com/ssyst3mfr/leonida-undead).
 - Ped deletion, combat settings, blip styles, the crew's side-keeping and follow task, the combat attribute ids of this
   game build (Kerosene's `builds/b1794606036.h`) and the wanted-level handling follow Kerosene (MIT, ACDevkit,
@@ -21,6 +21,9 @@
 - Names and sizes of the props used for rackets, base pieces and landmarks come from IMZMapEditor (MIT, TheImZguy).
 - The turfs and districts of 0.6 (`src/turfs_default.h`, made by `tools/make_turfs.py`) are placed around positions from the same
   "GTA VI Landmarks Data" (CC BY 4.0). Their sizes and owners, and the district perks, are ours.
+- How the medic's Zombix gets into your pockets (`src/pocket.h`: the addresses, their first bytes and the call) follows Kerosene's
+  `src/wallet.cpp` (MIT, Copyright (c) 2026 ACDevkit and the Kerosene contributors).
+- The model names of the cars come from Kerosene's `data/vehicles.txt` (MIT, ACDevkit).
 - The list of gang models and the model-key hash come from ViceHook (`menu/spawnlist.h`, `tools/spawnlist.py`).
 
 No game code or game data is included. GTA VI is a trademark of its owners; this project is not affiliated with them.

@@ -8,7 +8,7 @@ enum Id {
     None = -1,
     Soldiers, Medic, BootCamp, Enforcers, BiggerGang, OldHeads, Hitters, MadeMen,                           // crew
     StreetGuns, LightVests, CloseQuarters, StreetPlates, BulkDeals, HeavyHitters, HeavyPlates, Military,    // weapons
-    BackupCar, CrewRide, FullCar, QuickResponse, MuscleCar, ArmouredCar, ArmouredRide, SecondCar,           // cars
+    BackupCar, CrewRide, Garage, WorkTrucks, FullCar, QuickResponse, MuscleCar, ArmouredCar, ArmouredRide, SecondCar,  // cars
     Checkpoint, Barricades, Fortify, CityFixer, Strongholds, Kingpin,  // turfs
     BetterGear, DirtyWork, RoomToGrow, Chemistry, ProGear, HighRollers, Bagman, HiddenRooms, BigBusiness, WholeBuilding, HeavyGear, SecondRacket, Factory, TopGear,  // money
     GreaseMonkeys, BackDoors, Regulars, TrainingGround, CleanMoney, HouseholdName, Institution,  // services
@@ -24,7 +24,7 @@ struct BranchInfo {
 const BranchInfo kBranches[kBranchCount] = {{"Crew", "Better people, more of them, and quicker out of hospital."},
                                             {"Specialists", "Trades for people who stay with you: a medic, dealers for your own guns, a mechanic and more."},
                                             {"Weapons", "What the armory sells."},
-                                            {"Cars", "Backup in a fight, and a ride when you need one."},
+                                            {"Cars", "Backup in a fight, a ride when you need one, and cars of your own on your turfs."},
                                             {"Money", "Plants, labs, machines: rackets that make a turf rich, and better equipment for them."},
                                             {"Services", "Rackets that help you out: a chop shop, a clinic, a place to train."},
                                             {"Turfs", "Thicker walls, fewer worries."},
@@ -57,12 +57,14 @@ const NodeInfo kNodes[node::Count] = {
     {"military", BranchWeapons, "Military hardware", 280, node::HeavyHitters, "Girardi Super400, Kozlov KZ-59 and Duke 556 Assault Rifle."},
 
     {"backup", BranchCars, "Backup car", 25, node::None, "Call a car with two of your people during a fight. Whoever is in reserve comes; hired guns fill the rest."},
-    {"ride", BranchCars, "Crew ride", 40, node::None, "Have a car brought round, anywhere."},
+    {"ride", BranchCars, "Crew ride", 40, node::None, "Have a car brought round, anywhere: pickups, SUVs and a van, all with four doors. In a pickup the rest of your crew rides in the bed."},
+    {"garage", BranchCars, "Parking spots", 60, node::CrewRide, "Buy a car for a turf of yours. It stands there for you, and comes back there when you lose it or wreck it."},
+    {"trucks", BranchCars, "Work trucks", 90, node::CrewRide, "Five big pickups with a double cab, for the whole crew and for where the road stops."},
     {"fullcar", BranchCars, "Full car", 90, node::BackupCar, "Four people in the backup car instead of two."},
     {"quick", BranchCars, "Quick response", 100, node::BackupCar, "Backup again after 6 minutes instead of 10."},
-    {"muscle", BranchCars, "Muscle car", 140, node::CrewRide, "A fast one among the rides you can have brought round."},
+    {"muscle", BranchCars, "High end", 140, node::CrewRide, "Six fast and expensive SUVs to choose from."},
     {"armoured", BranchCars, "Heavy backup", 180, node::FullCar, "Backup comes in a strong SUV, and the hired guns are Enforcers."},
-    {"tank", BranchCars, "Armoured SUV", 250, node::MuscleCar, "A ride that takes a beating."},
+    {"tank", BranchCars, "Armoured cars", 250, node::MuscleCar, "Two SUVs and a truck that take a beating, on tyres that don't burst."},
     {"second", BranchCars, "Second car", 350, node::QuickResponse, "Two backup cars, each with its own waiting time."},
 
     {"checkpoint", BranchTurfs, "Checkpoint", 20, node::None, "Base pieces, tier 2: sandbag nest, high barrier and guard hut."},
@@ -527,6 +529,63 @@ constexpr int kUnitPiece = 300;  // piece kinds from here on: equipment KIND - 3
 bool isUnit(int kind) { return kind >= kUnitPiece && kind < kUnitPiece + kUnitCount; }
 constexpr int kRacketPiece = 100;  // piece kinds from here on: what stands there for service KIND - 100
 constexpr int kLandmarkPiece = 200;  // and from here on: the landmark of perk KIND - 200
+
+// ---- Cars ------------------------------------------------------------------------------------------------------------------
+// What you can have brought round, or keep on a turf. All of them with four doors and a boot or a bed: the crew has to fit.
+// Model names: Kerosene's list (MIT).
+enum CarGroup { Everyday, Trucks, HighEnd, Armoured, kCarGroups };
+const char* const kCarGroup[kCarGroups] = {"EVERYDAY", "WORK TRUCKS", "HIGH END", "ARMOURED"};
+const node::Id kCarNeed[kCarGroups] = {node::CrewRide, node::WorkTrucks, node::MuscleCar, node::ArmouredRide};
+struct CarInfo {
+    const char *model, *name;
+    CarGroup group;
+    bool bed;         // a pickup: more of the crew in the back
+    int call, price;  // brought round once; to keep on a turf
+    const char* text;
+};
+const CarInfo kCars[] = {
+    {"montagnepu", "Montagne Pickup", Everyday, true, 140, 1300, "Small for a pickup, and easy to park."},
+    {"bison", "Bison", Everyday, true, 150, 1400, "Honest work, honest engine."},
+    {"reclaimer", "Reclaimer", Everyday, true, 180, 1700, "Slim, and good off the road."},
+    {"yosemite1500", "Yosemite 1500", Everyday, true, 200, 1900, "A big comfortable one."},
+    {"minivan", "Sojourn", Everyday, false, 120, 1000, "A family van. Nobody looks twice."},
+    {"granger", "Granger", Everyday, false, 160, 1500, "The longest SUV there is."},
+    {"baller2", "Baller", Everyday, false, 250, 2400, "Comfortable, and quicker than it looks."},
+    {"sandking_4dr", "Sandking XL", Trucks, true, 280, 2800, "Heavy and wide, with a huge bed."},
+    {"bison3800", "Bison 3800", Trucks, true, 290, 3000, "The Bison's big brother."},
+    {"caracara4x4", "Caracara 4x4", Trucks, true, 300, 3200, "Strong off the road, and not slow on it."},
+    {"kamacho", "Kamacho", Trucks, true, 320, 3500, "Climbs over what others drive round."},
+    {"contender", "Contender", Trucks, true, 380, 4200, "The best of the trucks: big, high and quick."},
+    {"cavalcade3", "Cavalcade XL", HighEnd, false, 340, 3500, "Big, black and impolite."},
+    {"landstalker2", "Landstalker XL", HighEnd, false, 350, 3600, "Soft seats and a lot of luggage."},
+    {"astron", "Astron", HighEnd, false, 360, 3800, "Small for an SUV, and it corners like a car."},
+    {"dubsta", "Dubsta", HighEnd, false, 420, 4600, "Square, solid and known all over town."},
+    {"toros", "Toros", HighEnd, false, 600, 7000, "The fastest way to bring three friends."},
+    {"jubilee", "Jubilee", HighEnd, false, 650, 7500, "For when you want them to know who it is."},
+    {"granger3600lx", "Armoured Granger 3600LX", Armoured, false, 900, 9500, "Takes a beating, and nothing bursts its tyres."},
+    {"baller8", "Armoured Baller ST-D", Armoured, false, 1000, 10500, "The same armour under a faster car."},
+    {"contender", "Armoured Contender", Armoured, true, 1100, 12000, "A truck that takes a beating, for the whole crew."},
+};
+constexpr int kCarCount = int(sizeof(kCars) / sizeof(kCars[0]));
+constexpr int kCarPiece = 400;  // piece kinds from here on: car KIND - 400, only for where it will stand
+std::string carKey(int which) { return std::string(kCars[which].model) + (kCars[which].group == Armoured ? "-armoured" : ""); }  // in builds.txt
+// Everything with a bed, also what you find on the street: there the seats in the back are fine, a roof is not.
+const char* const kPickups[] = {"bison", "bison1800", "bison3800", "bison900", "bison4", "bobcatxl", "caracara4x4", "contender", "declasse500", "ganado", "guardiantx2",
+                                "kamacho", "marshall", "montagnepu", "picador", "rebel", "reclaimer", "riata", "sandking_4dr", "sandkingxt", "walton", "yosemite", "yosemite1500"};
+bool isCar(int kind) { return kind >= kCarPiece && kind < kCarPiece + kCarCount; }
+constexpr float kCarLost = 4 * 60.f, kCarWrecked = 10 * 60.f;  // seconds until a turf has its car back
+constexpr float kCarBill = 0.1f;                              // and what a wrecked one costs, of its price
+struct TurfCar {
+    int kind = -1;  // in kCars
+    Vector3 pos{};
+    float heading = 0.f;
+    float wait = 0.f;  // seconds until it's back
+    int bill = 0;      // to pay when it is
+    Vehicle veh;       // in the world, while you're near it
+    int blip = 0, fails = 0;
+    bool making = false, told = false, tellsDriveable = false;
+    uint64_t again = 0;  // not made before then
+};
 constexpr int kMaxCover = 36, kMaxComfort = 5;  // the defence all pieces together can add; hang-out pieces that count, +2% income each
 
 struct Piece {
@@ -538,14 +597,15 @@ struct Piece {
     int fails = 0;
     uint64_t again = 0;  // not back before then
 };
-const char* pieceModel(int kind) { return isUnit(kind) ? kUnits[kind - kUnitPiece].model : kind >= kLandmarkPiece ? kLandmarks[kind - kLandmarkPiece].model : kind >= kRacketPiece ? kRackets[kind - kRacketPiece].model : kPieces[kind].model; }
+const char* pieceModel(int kind) { return isCar(kind) ? kCars[kind - kCarPiece].model : isUnit(kind) ? kUnits[kind - kUnitPiece].model : kind >= kLandmarkPiece ? kLandmarks[kind - kLandmarkPiece].model : kind >= kRacketPiece ? kRackets[kind - kRacketPiece].model : kPieces[kind].model; }
 bool isPiece(int kind) { return kind >= 0 && kind < kPieceCount; }  // not a racket's or a landmark
 Box pieceBox(int kind) {
     if (isPiece(kind)) return kPieces[kind].box;
     if (isUnit(kind)) return kUnits[kind - kUnitPiece].box;
+    if (isCar(kind)) return {-1.15f, -2.9f, 1.15f, 2.9f, -0.6f};
     const float d = kind >= kLandmarkPiece ? kLandmarks[kind - kLandmarkPiece].depth : kRackets[kind - kRacketPiece].depth;
     return {-d, -d, d, d, 0.f};
 }
 bool pieceAcross(int kind) { return isPiece(kind) ? kPieces[kind].across : isUnit(kind) && kUnits[kind - kUnitPiece].across; }
-const char* pieceKey(int kind) { return isUnit(kind) ? kUnits[kind - kUnitPiece].key : kind >= kLandmarkPiece ? kLandmarks[kind - kLandmarkPiece].key : kind >= kRacketPiece ? kRackets[kind - kRacketPiece].key : kPieces[kind].key; }
-const char* pieceName(int kind) { return isUnit(kind) ? kUnits[kind - kUnitPiece].name : kind >= kLandmarkPiece ? kLandmarks[kind - kLandmarkPiece].name : kind >= kRacketPiece ? kRackets[kind - kRacketPiece].name : kPieces[kind].name; }
+const char* pieceKey(int kind) { return isCar(kind) ? kCars[kind - kCarPiece].model : isUnit(kind) ? kUnits[kind - kUnitPiece].key : kind >= kLandmarkPiece ? kLandmarks[kind - kLandmarkPiece].key : kind >= kRacketPiece ? kRackets[kind - kRacketPiece].key : kPieces[kind].key; }
+const char* pieceName(int kind) { return isCar(kind) ? kCars[kind - kCarPiece].name : isUnit(kind) ? kUnits[kind - kUnitPiece].name : kind >= kLandmarkPiece ? kLandmarks[kind - kLandmarkPiece].name : kind >= kRacketPiece ? kRackets[kind - kRacketPiece].name : kPieces[kind].name; }

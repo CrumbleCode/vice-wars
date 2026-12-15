@@ -136,6 +136,14 @@ std::vector<Item> turfPageItems(size_t ti) {
     items.push_back(action("Guards", "Who stands guard here. People in reserve, or with you, can be posted.", [] { g_page = PageGuards; },
                            std::to_string(posted) + "/" + std::to_string(guardSlots())));
 
+    items.push_back(header("CAR"));
+    if (t.car.kind >= 0)
+        items.push_back(action(kCars[t.car.kind].name, "Yours, and it belongs here: take it where you like. Left behind it's back in 4 minutes; wrecked in 10, for a tenth of its price.",
+                               [] { g_page = PageTurfCar; }, carStatus(t)));
+    else
+        items.push_back(nodeGated(action("Put a car here", "Buy a car that waits for you on this turf, and comes back to it when you lose it.", [] { g_page = PageTurfCar; }, "choose"),
+                                  node::Garage, 0));
+
     items.push_back(header("BASE"));
     items.push_back(action("Build your base",
                            "Cover, walls, strong points and a hang-out. You see where a piece will stand before you pay, and can move it later.",
@@ -326,6 +334,46 @@ std::vector<Item> piecePageItems(size_t ti) {
         Item it = action("Take it away", std::string("The ") + name + ". You get half its price back.", [ti] { sellPiece(ti); }, name);
         it.points = t.pieces[size_t(own)].id;
         items.push_back(it);
+    }
+    items.push_back(backTo(PageTurf));
+    return items;
+}
+
+std::string carText(const CarInfo& k);
+// The car of a turf: pick one, or what to do with the one it has.
+std::vector<Item> turfCarPageItems(size_t ti) {
+    std::vector<Item> items;
+    const Turf& t = g_turfs[ti];
+    const TurfCar& c = t.car;
+    if (c.kind >= 0) {
+        std::string title = kCars[c.kind].name;
+        for (char& ch : title) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        items.push_back(header(title));
+        items.push_back(info("Now", carStatus(t)));
+        if (c.bill > 0) items.push_back(info("Repairs", money(c.bill)));
+        Item it = action("Park it somewhere else", "From now on it stands where you see it. Walk around to place it, Left and Right turn it.", [ti] {
+            if (sure("park it here from now on")) moveTurfCar(ti);
+        }, "free");
+        it.ghost = kCarPiece + c.kind;
+        items.push_back(it);
+        items.push_back(action("Sell it", "For half its price, less what its repairs cost. Then there's room for another one.", [ti] {
+            if (sure("sell the car")) sellTurfCar(ti);
+        }, money(carSellPrice(t))));
+        items.push_back(backTo(PageTurf));
+        return items;
+    }
+    items.push_back(header("A CAR FOR THIS TURF"));
+    items.push_back(info("Cash", money(g_bank.cash)));
+    for (int g = 0; g < kCarGroups; ++g) {
+        items.push_back(header(kCarGroup[g]));
+        for (int i = 0; i < kCarCount; ++i) {
+            if (kCars[i].group != g || g_smallCars.count(i)) continue;
+            Item it = nodeGated(action(kCars[i].name, carText(kCars[i]) + " You see where it will stand. Walk around to place it, Left and Right turn it, Enter buys it.",
+                                       [ti, i] { buyTurfCar(ti, i); }, money(carPrice(i))),
+                                kCarNeed[g], carPrice(i));
+            it.ghost = kCarPiece + i;
+            items.push_back(it);
+        }
     }
     items.push_back(backTo(PageTurf));
     return items;
@@ -569,13 +617,21 @@ void drawDistrictCard(float bx, float by) {
     }
 }
 
+std::string carText(const CarInfo& k) {
+    return std::string(k.text) + (k.bed ? " Four doors, and the rest of your crew in the bed." : " Four doors: room for three of your crew.");
+}
 std::vector<Item> ridePageItems() {
     std::vector<Item> items;
-    items.push_back(header("A RIDE"));
-    for (int i = 0; i < kRideCount; ++i)
-        items.push_back(nodeGated(action(kRides[i].name, std::string(kRides[i].text) + " Parked on the road nearest you. One every 3 minutes.",
-                                         [i] { callRide(i); }, money(ridePrice(i))),
-                                  kRides[i].need, ridePrice(i)));
+    items.push_back(header("CALL A RIDE"));
+    items.push_back(info("Cash", money(g_bank.cash)));
+    for (int g = 0; g < kCarGroups; ++g) {
+        items.push_back(header(kCarGroup[g]));
+        for (int i = 0; i < kCarCount; ++i)
+            if (kCars[i].group == g && !g_smallCars.count(i))
+                items.push_back(nodeGated(action(kCars[i].name, carText(kCars[i]) + " Parked on the road nearest you. One every 3 minutes.",
+                                                 [i] { callRide(i); }, money(ridePrice(i))),
+                                          kCarNeed[g], ridePrice(i)));
+    }
     items.push_back(backTo(PageMain));
     return items;
 }
@@ -662,6 +718,7 @@ int parentPage(int page) {
         case PageRackets:
         case PageEquipment:
         case PagePieces:
+        case PageTurfCar:
         case PageGuards: return PageTurf;
         case PageBranch: return PageBoard;
         case PageDistrict: return PageDistricts;
@@ -678,6 +735,7 @@ std::vector<Item> newPageItems(int here) {
         if (g_page == PageRackets) return racketPageItems(ti);
         if (g_page == PageEquipment) return equipmentPageItems(ti);
         if (g_page == PagePieces) return piecePageItems(ti);
+        if (g_page == PageTurfCar) return turfCarPageItems(ti);
         if (g_page == PageGuards) return guardPageItems(ti);
         return turfPageItems(ti);
     }

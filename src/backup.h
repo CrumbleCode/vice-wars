@@ -1,5 +1,4 @@
-// Calling a car with backup during a fight, and having a car brought round for yourself. Part of turfwar.cpp (included
-// inside its namespace, after the crew).
+// Calling a car with backup during a fight. Part of turfwar.cpp (included inside its namespace, after the crew).
 #pragma once
 
 // ---- Backup -------------------------------------------------------------------------------------------------------
@@ -365,84 +364,4 @@ void backupTick() {
             g_backups.erase(g_backups.begin() + long(bi));
         }
     }
-}
-
-// ---- A ride ---------------------------------------------------------------------------------------------------------
-struct Ride {
-    const char *name, *model;
-    node::Id need;
-    int price;
-    const char* text;
-};
-const Ride kRides[] = {
-    {"Crew car", "tailgater2", node::CrewRide, 150, "Four doors, room for the crew."},
-    {"Muscle car", "dominator", node::MuscleCar, 400, "Two doors and too much engine."},
-    {"Armoured SUV", "granger3600lx", node::ArmouredRide, 900, "Takes a beating. Room for the crew."},
-};
-constexpr int kRideCount = int(sizeof(kRides) / sizeof(kRides[0]));
-int ridePrice(int which);  // specialists.h
-Vehicle g_ride;
-int g_rideBlip = 0;
-bool g_rideComing = false;
-uint64_t g_rideAt = 0;  // when the next one can be had
-void callRide(int which) {
-    const Ride& r = kRides[which];
-    if (!has(r.need)) return notifyf("%s: first on the unlock board, under Cars.", r.name);
-    if (g_rideComing) return;
-    if (now() < g_rideAt) return notifyf("The last one just left. Give it %d s.", int((g_rideAt - now()) / 1000) + 1);
-    if (isDead(me()) || PED::IS_PED_IN_ANY_VEHICLE(me(), FALSE, FALSE, FALSE)) return notifyf("You have a car already.");
-    const int price = ridePrice(which);
-    if (!pay(price, "ride")) return;
-    g_rideComing = true;
-    post([which, price] {
-        const Ride& rd = kRides[which];
-        g_rideComing = false;
-        auto failed = [price](const char* why) {
-            logf("ride: %s", why);
-            addCash(price, "ride refund");
-            notifyf("They can't get a car to you here. Walk to a road and try again.");
-        };
-        // The road nearest a spot some way off, not on top of you.
-        const Vector3 at = coords(me());
-        Vector3 pos{};
-        float face = 0.f;
-        bool found = false;
-        for (int i = 0; i < 24 && !found; ++i) {
-            const float a = frand(0.f, 6.2831853f), d = i < 12 ? 20.f : 45.f;
-            if (!roadNode(vec(at.x - std::sin(a) * d, at.y + std::cos(a) * d, at.z), &pos, &face)) continue;
-            const float gap = dist2d(pos, at);
-            found = gap > 7.f && gap < 110.f && std::fabs(pos.z - at.z) < 12.f;
-        }
-        if (!found) return failed("no road");
-        const uint64_t key = modelKey(rd.model);
-        if (!loadModel(key, 4000)) logf("car %s not loaded in time, trying anyway", rd.model);
-        Vehicle car;
-        const bool made = spawnVehicle(key, vec(pos.x, pos.y, pos.z + 1.f), face, &car) && car.valid();
-        vh::invoke<void>(id::SET_MODEL_AS_NO_LONGER_NEEDED, key);
-        if (!made) return failed(rd.model);
-        vh::invoke<void>(id::SET_ENTITY_VISIBLE, car, TRUE);
-        vh::invoke<void>(id::SET_ENTITY_AS_MISSION_ENTITY, car, TRUE, TRUE);
-        if (rd.need == node::ArmouredRide) {
-            VEHICLE::SET_VEHICLE_STRONG(car, TRUE);
-            VEHICLE::SET_VEHICLE_TYRES_CAN_BURST(car, FALSE);
-        }
-        removeBlip(g_rideBlip);
-        if (g_ride.valid()) g_oldCars.push_back(g_ride);  // the one before: gone once you're well away
-        g_ride = car;
-        g_crewCars.push_back(car);
-        g_rideBlip = addPedBlip(car, "blip_style_companion");
-        g_rideAt = now() + 3 * 60000;
-        logf("ride: %s at %.0f m", rd.model, dist2d(coords(car), at));
-        notifyf("Your %s is parked %.0f m away: see the map.", rd.name, dist2d(coords(car), at));
-    });
-}
-void rideTick() {
-    if (g_rideBlip && (!exists(g_ride) || PED::GET_VEHICLE_PED_IS_USING(me(), FALSE) == g_ride)) removeBlip(g_rideBlip);
-    if (g_ride.valid() && exists(g_ride) && dist2d(coords(g_ride), coords(me())) > 400.f) {  // left behind
-        g_oldCars.push_back(g_ride);
-        removeBlip(g_rideBlip);
-        g_ride = Vehicle{};
-    }
-    for (size_t i = g_crewCars.size(); i-- > 0;)
-        if (!exists(g_crewCars[i])) g_crewCars.erase(g_crewCars.begin() + long(i));
 }

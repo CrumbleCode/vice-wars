@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.6.0";
+constexpr const char* kVersion = "0.7.0";
 
 // ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
 namespace id {
@@ -649,6 +649,7 @@ struct Turf {
     std::map<int, int> stored;  // equipment that is yours but not put down: which, how many
     int security = 0, vault = 0;
     std::vector<Piece> pieces;
+    TurfCar car;
 };
 
 std::vector<Gang> g_gangs;
@@ -2022,12 +2023,30 @@ void clearBodies(bool all) {
 
 
 // Some seats are on the outside: in test 043 two of the crew lay on the roof of a minivan, and one never got off it again.
-// Which ones those are the game doesn't say, so it shows from where somebody sits next to you. Kept for each model.
+// Which ones those are the game doesn't say, so it shows from where somebody's head is next to yours. (Somebody in a car is said
+// to be where the car is: test 045.) When that can't be measured, only the first three seats count, or all of a pickup's. Kept
+// for each model.
 std::map<uint64_t, std::set<int>> g_outsideSeats;
 bool outsideSeat(const Ped& p, const Ped& driver, const Vehicle& veh, int seat) {
-    const Vector3 a = ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(veh, coords(p)), b = ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(veh, coords(driver));
-    const bool outside = a.z - b.z > 0.45f || std::fabs(a.x) - std::fabs(b.x) > 0.45f;
-    logf("seat %d: %.2f, %.2f, %.2f from the car, you %.2f, %.2f, %.2f%s", seat, a.x, a.y, a.z, b.x, b.y, b.z, outside ? ": on the outside, not that one" : "");
+    const Vector3 mid = coords(veh);  // our own sums: the native for this gives 0, 0, 0 (test 044)
+    const float c = std::cos(heading(veh)), s = std::sin(heading(veh));
+    auto seen = [&](const Vector3& w) { return vec((w.x - mid.x) * c + (w.y - mid.y) * s, (w.y - mid.y) * c - (w.x - mid.x) * s, w.z - mid.z); };
+    auto head = [&](const Ped& who) {  // a bone is called by the hash of its name
+        const int bone = PED::GET_PED_BONE_INDEX(who, int(joaat("skel_head")));
+        return bone < 0 ? vec(0, 0, -100.f) : seen(ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(who, bone));
+    };
+    const Vector3 a = head(p), b = head(driver);
+    auto sits = [](const Vector3& h) { return std::fabs(h.x) < 3.f && std::fabs(h.y) < 6.f && h.z > -1.f && h.z < 4.f && std::fabs(h.x) + std::fabs(h.y) > 0.1f; };
+    const bool measured = sits(a) && sits(b);
+    static const std::set<uint64_t> pickups = [] {
+        std::set<uint64_t> keys;
+        for (const char* m : kPickups) keys.insert({modelKey(m), uint64_t(uint32_t(modelKey(m))), uint64_t(joaat(m))});  // whichever the game answers with
+        return keys;
+    }();
+    const uint64_t model = vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, veh);
+    const bool bed = pickups.count(model) && (measured ? b.y - a.y > 1.3f : seat > 2);  // in the back of a pickup: where a crew belongs
+    const bool outside = !bed && (measured ? a.z - b.z > 0.4f || std::fabs(a.x) - std::fabs(b.x) > 0.45f : seat > 2);
+    logf("seat %d of %llX: %.2f, %.2f, %.2f from the car, you %.2f, %.2f, %.2f%s%s", seat, (unsigned long long)model, a.x, a.y, a.z, b.x, b.y, b.z, measured ? "" : " (not measured)", outside ? ": on the outside, not that one" : bed ? ": in the bed" : "");
     return outside;
 }
 void offTheCar(const Ped& p, const Vector3& to) {  // at once
@@ -3998,6 +4017,7 @@ float midText(float top, float height, float size) { return top + height / 2.f -
 #include "labels.h"
 #include "build.h"
 #include "backup.h"
+#include "cars.h"
 #include "boss.h"
 
 namespace zombix { void start(); }  // specialists.h
@@ -4186,6 +4206,7 @@ void resetTurfs() {
             t.stored.clear();
             for (const Piece& p : t.pieces) deleteEntity(p.obj);
             t.pieces.clear();
+            leaveTurfCar(t), t.car = TurfCar{};
             for (Recruit& r : g_roster)
                 if (r.post == t.name) r.post = "reserve";
         }
@@ -4381,12 +4402,13 @@ void drawTurfMap(float px, float py, float pw, float ph) {
 int g_gangPage = -1;  // the rival whose page is open in the menu
 enum Page {
     PageMain, PageRoster, PageMember, PageHire, PageArmory, PageLook,
-    PageTurf, PageRackets, PageEquipment, PagePieces, PageGuards,  // only on a turf of yours
+    PageTurf, PageRackets, PageEquipment, PagePieces, PageTurfCar, PageGuards,  // only on a turf of yours
     PageBoard, PageBranch, PageDistricts, PageDistrict, PageRides, PageColours,
     PageRules, PageFavour, PageTrade, PageTalk
 };
 int g_page = PageMain, g_memberId = 0, g_armoryFor = 0;  // g_armoryFor: a recruit's id, or 0 for the standard kit
 
+#include "pocket.h"
 #include "specialists.h"
 #include "pages.h"
 
@@ -5138,6 +5160,7 @@ void forgetWorld() {
     for (Turf& t : g_turfs) {
         t.areaBlip = t.dotBlip = 0;
         for (Piece& p : t.pieces) p.obj = Object{}, p.held = false;
+        t.car.veh = Vehicle{}, t.car.blip = 0;
     }
     g_ghost.obj = Object{}, endGhost();
     g_moving = 0, g_movingTurf = -1, g_attackMark = -1;
@@ -5224,6 +5247,7 @@ void mainFiber() {
             attackTick();
             backupTick();
             rideTick();
+            turfCarTick();
             baseTick();
             turfVisit(here);
             bossTick();

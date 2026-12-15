@@ -347,6 +347,13 @@ static void sCrew() {
 
     // the medic
     pedOf(a).pos = vec(ME().pos.x + 6, ME().pos.y, 10), pedOf(b).pos = vec(ME().pos.x - 6, ME().pos.y, 10);
+    pocket::add = [](const Ped& p, uint32_t item, int n) {
+        if (p.a != kMe) return pocket::NotReady;
+        if (g_noRoom) return pocket::Refused;
+        g_bag[item] += n;
+        return pocket::Taken;
+    };
+    CHECK(pocket::gameAdd(me(), zombix::g_item, 1) == pocket::Unsupported);  // no game here
     int& pills = g_bag[zombix::g_item];
     CHECK(zombix::g_item == 0x2D06662E);
     pills = 0, run(3);
@@ -439,7 +446,8 @@ static void sCrew() {
     run(3);
     for (CrewMember& c : g_crew) in -= W[c.ped.a].car == 0;
     CHECK(in <= 0);
-    {  // without a fight too, and from the outside of a car (Keisha stayed on it, test 043)
+    for (bool blind : {false, true}) {  // without a fight too, and from the outside of a car (Keisha stayed on it, test 043)
+        g_noBones = blind, g_outsideSeats.clear();
         fight(300), run(5), calmDown();
         const uint64_t c = add(KCar, ME().pos, 0);
         ME().car = c, ME().seat = -1, run(4);
@@ -459,6 +467,17 @@ static void sCrew() {
         CHECK(seated == std::min(2, int(g_crew.size())));
         CHECK(g_outsideSeats.begin()->second.size() == 2);
         leaveCar(ME()), leaveCar(W[stranger]), run(4);
+        W.erase(stranger), W[c].model = modelKey("bison");  // a pickup: the bed is fine, for everybody
+        ME().car = c, ME().seat = -1;
+        const uint64_t other = add(KPed, ME().pos, 0);
+        W[other].car = c, W[other].seat = 0;
+        run(5);
+        seated = 0;
+        for (CrewMember& m : g_crew) seated += W[m.ped.a].car == c;
+        CHECK(seated == std::min(4, int(g_crew.size())));
+        leaveCar(W[other]), W.erase(other), leaveCar(ME()), run(6);
+        for (CrewMember& m : g_crew) CHECK(W[m.ped.a].car == 0);
+        g_noBones = false;
     }
     fight(300), run(5), calmDown();
     for (CrewMember& c : g_crew) if (const Recruit* q = recruitById(c.rid)) W[c.ped.a].hp = W[c.ped.a].maxHp, (void)q;
@@ -467,7 +486,7 @@ static void sCrew() {
     // a mechanic
     g_bank.cash = 100000;
     learnTrade(rid, spec::Mechanic);
-    CHECK(ridePrice(0) == 105);
+    CHECK(ridePrice(1) == 105 && carBill(1) == 100);
     const uint64_t car = add(KCar, vec(ME().pos.x + 3, ME().pos.y, 10), 0);
     ME().car = car, ME().seat = -1, run(1);
     CHECK(g_lastCar.a == car);
@@ -587,6 +606,134 @@ static void sBackup() {
     chopCar(size_t(ti));
     run(5);
     CHECK(W.count(g_ride.a) == 1);  // not your own
+}
+
+static void loadSave();
+// The car of a turf: bought, taken, left behind, wrecked, lost with the turf, sold, and all of it through a reload.
+static void sCars() {
+    run(5);
+    calmDown();
+    g_bank.cash = 100000, g_bank.cred = g_bank.lifetime = 5000;
+    const int ti = turfNamed("Marina"), other = turfNamed("Supermarket Row");
+    conquer(ti), conquer(other), calmDown();
+    Turf& t = g_turfs[size_t(ti)];
+    TurfCar& c = t.car;
+    go(t.center);
+    int granger = -1, toros = -1;
+    for (int i = 0; i < kCarCount; ++i) {
+        if (!strcmp(kCars[i].model, "granger")) granger = i;
+        if (!strcmp(kCars[i].model, "toros")) toros = i;
+        CHECK(modelKey(kCars[i].model) != 0 && (i == 0 || kCars[i].group >= kCars[i - 1].group));
+        CHECK(kCars[i].price >= 8 * kCars[i].call && kCars[i].price <= 12 * kCars[i].call);
+    }
+    buyTurfCar(size_t(ti), granger);
+    CHECK(c.kind < 0);  // nothing unlocked
+    grantNode(node::CrewRide), grantNode(node::Garage);
+    buyTurfCar(size_t(ti), toros);
+    CHECK(c.kind < 0);
+    double cash = g_bank.cash;
+    buyTurfCar(size_t(ti), granger);
+    CHECK(c.kind == granger && std::lround(cash - g_bank.cash) == carPrice(granger));
+    run(3);
+    CHECK(c.veh.valid() && exists(c.veh) && c.blip);
+    CHECK(carStatus(t) == "parked here");
+    cash = g_bank.cash;
+    buyTurfCar(size_t(ti), granger);  // one for each turf
+    CHECK(cash == g_bank.cash);
+    // out of sight and back: the same place, for free
+    go(vec(t.center.x + 2000, t.center.y, 10)), run(3);
+    CHECK(!c.veh.valid() && c.wait == 0.f);
+    go(t.center), run(3);
+    CHECK(c.veh.valid());
+    // taken along, and left somewhere
+    const size_t parked = W.size();
+    ME().car = c.veh.a, ME().seat = -1;
+    run(2);
+    CHECK(!c.blip);
+    go(vec(t.center.x + 2000, t.center.y, 10)), run(5);
+    CHECK(c.veh.valid() && carStatus(t) == "out");
+    leaveCar(ME()), run(2);
+    CHECK(c.blip);
+    const uint64_t left = c.veh.a;
+    go(vec(t.center.x + 2600, t.center.y, 10)), run(3);
+    CHECK(!c.veh.valid() && c.wait > 200.f && c.bill == 0);
+    CHECK(!W.count(left));
+    go(t.center), run(30);
+    CHECK(!c.veh.valid());
+    run(220);
+    CHECK(c.veh.valid() && c.wait == 0.f);
+    (void)parked;
+    // a wreck: ten minutes and a bill
+    W[c.veh.a].hp = 0;
+    run(2);
+    CHECK(!c.veh.valid() && c.wait > 590.f && c.bill == carBill(granger));
+    saveBuilds();
+    const TurfCar was = c;
+    c = TurfCar{};
+    for (Turf& x : g_turfs) x.pieces.clear(), x.rackets[0] = x.rackets[1] = RacketSlot{};
+    loadBuilds();
+    CHECK(c.kind == was.kind && std::fabs(c.wait - was.wait) < 1.1f && c.bill == was.bill && dist2d(c.pos, was.pos) < 0.02f && std::fabs(c.heading - was.heading) < 0.002f);
+    go(vec(t.center.x + 2000, t.center.y, 10));
+    for (Turf& x : g_turfs) x.stash = 0.f;
+    run(300);
+    g_bank.cash = 0;
+    for (int n = 0; n < 320; ++n) run(1), g_bank.cash = 0;
+    CHECK(c.wait == 0.f && c.bill > 0 && carStatus(t).rfind("waits for", 0) == 0);
+    g_bank.cash = 1000;
+    run(1);
+    CHECK(c.bill == 0 && g_bank.cash <= 1000 - carBill(granger) + 60);
+    go(t.center), run(3);
+    CHECK(c.veh.valid());
+    // another spot
+    const Vector3 old = c.pos;
+    ME().pos = vec(t.center.x + 12, t.center.y + 5, 10), run(1);
+    moveTurfCar(size_t(ti));
+    run(3);
+    CHECK(dist2d(old, c.pos) > 5.f && c.veh.valid() && dist2d(coords(c.veh), c.pos) < 1.f);
+    // a save is loaded: one car, at home
+    loadSave();
+    go(t.center), run(4);
+    int cars = 0;
+    for (auto& w : W) cars += w.second.kind == KCar;
+    CHECK(c.veh.valid() && cars == 1);
+    // the turf is lost, with you in the car: it's an ordinary one, and the turf has a wreck to repair
+    ME().car = c.veh.a, ME().seat = -1, run(1);
+    const uint64_t mine_ = c.veh.a;
+    t.owner = t.firstOwner == kPlayerId ? g_gangs[0].id : t.firstOwner;
+    wreckTurf(t), updateDistricts(false);
+    run(2);
+    CHECK(!c.veh.valid() && c.kind == granger && c.wait == kCarWrecked && W.count(mine_));
+    leaveCar(ME());
+    go(vec(t.center.x + 2000, t.center.y, 10)), run(3);
+    CHECK(!W.count(mine_));
+    t.owner = kPlayerId, updateDistricts(false);
+    g_bank.cash = 5000;
+    run(605);
+    go(t.center), run(3);
+    CHECK(c.veh.valid());
+    // sold
+    cash = g_bank.cash;
+    sellTurfCar(size_t(ti));
+    CHECK(c.kind < 0 && std::lround(g_bank.cash - cash) == carPrice(granger) / 2);
+    run(2);
+    cars = 0;
+    for (auto& w : W) cars += w.second.kind == KCar;
+    CHECK(cars == 0);
+    // one that turns out to be a two-seater: money back, and not offered again
+    g_carRoom = 1;
+    cash = g_bank.cash;
+    const size_t rows = turfCarPageItems(size_t(ti)).size();
+    buyTurfCar(size_t(ti), granger);
+    run(3);
+    CHECK(c.kind < 0 && std::fabs(g_bank.cash - cash) < 60 && turfCarPageItems(size_t(ti)).size() == rows - 1);
+    g_carRoom = 3;
+    // every ghost in the list, and none left behind
+    g_page = PageTurfCar, g_menuOpen = true;
+    for (size_t row = 0; row < rows; ++row) g_sel = int(row), run(0.6);
+    g_menuOpen = false, g_page = PageMain, run(1);
+    cars = 0;
+    for (auto& w : W) cars += w.second.kind == KCar;
+    CHECK(cars == 0);
 }
 
 // The save comes back as it was: run "boss" first, then this on the same folder.
@@ -730,6 +877,20 @@ static void sLook() {
         CHECK(racketCount(bt) == 0 && unitsPlaced(bt, racket::Bingo) == 0);
     }
     g_bank.cash = 1e5;
+    {
+        const size_t bank = size_t(turfNamed("Bank Corner"));
+        g_page = PageRides, g_sel = -1, run(0.2), shot(L"rides");
+        grantNode(node::CrewRide), grantNode(node::Garage), grantNode(node::WorkTrucks);
+        g_page = PageTurfCar, g_sel = -1, run(1), shot(L"cars");
+        for (int i = 0; i < 12; ++i) g_keyDown = true, run(0.1);
+        shot(L"cars-end");
+        buyTurfCar(bank, 1), run(2);
+        g_page = PageTurfCar, g_sel = -1, run(0.5), shot(L"car");
+        g_page = PageTurf, g_sel = -1, run(0.2);
+        for (int i = 0; i < 4; ++i) g_keyDown = true, run(0.1);
+        shot(L"turf-car");
+        sellTurfCar(bank), run(1);
+    }
     g_page = PagePieces, g_sel = -1, run(1), shot(L"pieces");
     buyPiece(size_t(turfNamed("Bank Corner")), 1), run(2);
     ME().pos.y += 1.f;
@@ -827,6 +988,7 @@ static void scenario(const std::string& name) {
     if (name == "boss") return sBoss();
     if (name == "crew") return sCrew();
     if (name == "backup") return sBackup();
+    if (name == "cars") return sCars();
     if (name == "reload") return sReload();
     if (name == "load") return sLoad();
     if (name == "monkey") return sMonkey(true, 180);

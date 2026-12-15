@@ -2,6 +2,8 @@
 // where you like, and what you can do there. Part of turfwar.cpp (included inside its namespace, after the roster).
 #pragma once
 
+void leaveTurfCar(Turf& t);  // cars.h
+int carBill(int which);
 bool g_baseDirty = false;  // the objects in the world changed: base.tmp is written again
 
 // ---- Kept in TurfWar\builds.txt -----------------------------------------------------------------------------------
@@ -28,9 +30,10 @@ void saveBuilds() {
     FILE* f = _wfopen(tmp.c_str(), L"wb");
     if (!f) return logf("builds.txt not saved");
     fprintf(f, "# Vice Wars: what is built on each turf. turf | security | stash | racket level, ...\n"
-               "# and under it its base pieces and equipment: + kind | x | y | z | heading (radians); equipment not put down: * kind | how many\n");
+               "# and under it its base pieces and equipment: + kind | x | y | z | heading (radians); equipment not put down: * kind | how many;\n"
+               "# its car: = model | x | y | z | heading | seconds until it's back | $ to pay then\n");
     for (const Turf& t : g_turfs) {
-        if (!t.security && !t.vault && !racketCount(t) && t.pieces.empty()) continue;
+        if (!t.security && !t.vault && !racketCount(t) && t.pieces.empty() && t.car.kind < 0) continue;
         std::string r;
         for (const RacketSlot& s : t.rackets)
             if (s.kind >= 0) r += (r.empty() ? "" : ", ") + std::string(kRackets[s.kind].key) + " " + std::to_string(s.level);
@@ -39,6 +42,8 @@ void saveBuilds() {
             fprintf(f, "+ %s | %.2f | %.2f | %.2f | %.3f\n", pieceKey(p.kind), p.pos.x, p.pos.y, p.pos.z, p.heading);
         for (const auto& s : t.stored)
             if (s.second > 0) fprintf(f, "* %s | %d\n", kUnits[s.first].key, s.second);
+        if (const TurfCar& c = t.car; c.kind >= 0)
+            fprintf(f, "= %s | %.2f | %.2f | %.2f | %.3f | %.0f | %d\n", carKey(c.kind).c_str(), c.pos.x, c.pos.y, c.pos.z, c.heading, std::ceil(c.wait), c.bill);
     }
     const bool ok = ferror(f) == 0;
     if (fclose(f) != 0 || !ok || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) logf("builds.txt not saved");
@@ -51,6 +56,17 @@ void loadBuilds() {
             const auto f = split(l.substr(1), '|');
             for (int i = 0; t && f.size() >= 2 && i < kUnitCount; ++i)
                 if (f[0] == kUnits[i].key) t->stored[i] = std::clamp(atoi(f[1].c_str()), 0, 99);
+            continue;
+        }
+        if (l[0] == '=') {
+            const auto f = split(l.substr(1), '|');
+            if (!t || f.size() < 7) continue;
+            for (int i = 0; i < kCarCount; ++i)
+                if (f[0] == carKey(i)) t->car.kind = i;
+            t->car.pos = vec(float(atof(f[1].c_str())), float(atof(f[2].c_str())), float(atof(f[3].c_str())));
+            t->car.heading = float(atof(f[4].c_str()));
+            t->car.wait = std::clamp(float(atof(f[5].c_str())), 0.f, kCarWrecked);
+            t->car.bill = std::max(0, atoi(f[6].c_str()));
             continue;
         }
         if (l[0] == '+') {
@@ -159,6 +175,10 @@ void wreckTurf(Turf& t) {
         }
     }
     t.security = std::max(0, t.security - 1);
+    if (t.car.kind >= 0) {  // what's left of the car: to be repaired when the turf is yours again
+        leaveTurfCar(t);
+        t.car.wait = kCarWrecked, t.car.bill = carBill(t.car.kind), t.car.told = false;
+    }
     g_baseDirty = true;
     saveBuilds();
 }
@@ -173,6 +193,8 @@ void saveBaseList() {
         for (const Turf& t : g_turfs)
             for (const Piece& p : t.pieces)
                 if (p.obj.valid()) fprintf(f, "%llu %llu\n", (unsigned long long)p.obj.a, (unsigned long long)p.obj.b);
+        for (const Turf& t : g_turfs)
+            if (t.car.veh.valid()) fprintf(f, "%llu %llu\n", (unsigned long long)t.car.veh.a, (unsigned long long)t.car.veh.b);
         if (g_ghost.obj.valid()) fprintf(f, "%llu %llu\n", (unsigned long long)g_ghost.obj.a, (unsigned long long)g_ghost.obj.b);
         fclose(f);
     }
@@ -187,7 +209,8 @@ void removeStaleBase() {
         while (fscanf(f, "%llu %llu", &a, &b) == 2) {
             Entity e;
             e.a = a, e.b = b;
-            if (exists(e) && ENTITY::IS_ENTITY_AN_OBJECT(e)) removed += deleteEntity(e);
+            if (!exists(e) || PED::GET_VEHICLE_PED_IS_USING(me(), FALSE) == e) continue;
+            if (ENTITY::IS_ENTITY_AN_OBJECT(e) || ENTITY::IS_ENTITY_A_VEHICLE(e)) removed += deleteEntity(e);
         }
     }
     fclose(f);
@@ -300,6 +323,7 @@ bool spotAhead(const Turf& t, int kind, float turn, Vector3* pos, float* face, s
     // On a slope a long one goes by its lowest end: better a bit in the ground than floating.
     const bool lengthways = b.y1 - b.y0 > b.x1 - b.x0;
     for (const float e : {-0.42f, 0.42f}) {
+        if (isCar(kind)) break;  // it stands on its wheels
         const auto w = lengthways ? world(0.f, (b.y1 - b.y0) * e) : world((b.x1 - b.x0) * e, 0.f);
         float ez;
         if (groundZ(cx + w.first, cy + w.second, at.z + 1.f, &ez) && ez < z && z - ez < 0.8f) z = ez;
@@ -324,7 +348,7 @@ void makeGhost() {
         loadModel(key, 3000);
         Object o;
         const Vector3 pos = g_ghost.pos;
-        const bool made = gen == g_ghost.gen && spawnObject(key, pos, &o) && o.valid();
+        const bool made = gen == g_ghost.gen && (isCar(kind) ? spawnVehicle(key, pos, 0.f, &o) : spawnObject(key, pos, &o)) && o.valid();
         vh::invoke<void>(id::SET_MODEL_AS_NO_LONGER_NEEDED, key);
         if (gen != g_ghost.gen) {
             if (made) deleteEntity(o);

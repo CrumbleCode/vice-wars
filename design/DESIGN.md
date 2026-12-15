@@ -264,3 +264,18 @@ that district, so you pick where you are at home.
 | 60 | Boss of the block | cops look away at one or two stars |
 | 75 | Untouchable | the local legend joins you |
 | 90 | Legend of the streets | your landmark: +10%, and no more reclaims |
+
+## 0.7: cars (2026-12-15)
+Every car has to take the crew: four doors, and preferably a bed (the user's rule). A ride is once and costs a tenth of what the same car
+costs to keep; a turf's car pays itself back after about ten drives, and has to be fetched at that turf.
+
+| Group | On the board | A ride | For a turf |
+|---|---|---|---|
+| Everyday (7) | Crew ride, 40 cred | $120-250 | $1,000-2,400 |
+| Work trucks (5) | Work trucks, 90 | $280-380 | $2,800-4,200 |
+| High end (6) | High end, 140 | $340-650 | $3,500-7,500 |
+| Armoured (3) | Armoured cars, 250 | $900-1,100 | $9,500-12,000 |
+
+Keeping a car also takes Parking spots (60 cred); one for each turf, not on the safe home turf. Left behind: back in 4 minutes, free.
+Wrecked: 10 minutes and 10% of its price (a mechanic makes that and rides cheaper). Turf lost: the car counts as wrecked until you win it
+back. Sold: half the price. The chop shop doesn't take them.

@@ -28,7 +28,7 @@ BOARD = {  # name: (cred, needs)
     "bigger": (150, "medic"), "hitters": (260, "enforcers"), "oldheads": (220, "bootcamp"), "mademen": (500, "hitters"),
     "streetguns": (20, None), "lightvest": (30, None), "close": (70, "streetguns"), "plate": (110, "lightvest"),
     "bulk": (120, "close"), "heavy": (150, "close"), "heavyplate": (260, "plate"), "military": (280, "heavy"),
-    "backup": (25, None), "ride": (40, None), "fullcar": (90, "backup"), "quick": (100, "backup"), "muscle": (140, "ride"),
+    "backup": (25, None), "ride": (40, None), "garage": (60, "ride"), "trucks": (90, "ride"), "fullcar": (90, "backup"), "quick": (100, "backup"), "muscle": (140, "ride"),
     "armoured": (180, "fullcar"), "tank": (250, "muscle"), "second": (350, "quick"),
     "checkpoint": (20, None), "barricades": (40, "checkpoint"), "fortify": (50, "barricades"), "fixer": (180, "fortify"),
     "stronghold": (240, "fortify"), "kingpin": (500, "fixer"),

@@ -57,9 +57,10 @@ Build chain, load, notification, a turf circle on the map, overlay.
 - Being the boss shows: respect in six steps, house rules, favours, greetings, neighbours, blind eyes, a local legend, a landmark.
 - The turf menu: rackets, security, stash, base pieces. Not for safe turfs (your home).
 - Two sorts of rackets: money (equipment you put down, five tiers and sizes, rivals want it) and services (five levels).
-- The unlock board (69 nodes, eight branches, no fixed route). Street cred can be lost.
+- The unlock board (71 nodes, eight branches, no fixed route). Street cred can be lost.
 - Loyalty for who walks with you, ten specialist trades, and the defence in five tiers.
 - Backup cars and rides.
+- 0.7.0: 21 cars to choose from, and a car of its own for a turf. To check in game: the ghost of a car, which models have room in the bed.
 - To check in game: turf spots outside Key Lento, props on the ground, backup cars arriving, how fast it all goes.
 
 ## Milestone 5b: more customization

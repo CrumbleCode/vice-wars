@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0 (2026-12-15)
+
+Played once in the game: a car brought round, the crew in it and in the bed of a pickup off the street, and the medic. Not seen in the
+game yet: the car of a turf, the cars that still have to be unlocked, and the new check on where the crew sits.
+
+- Twenty-one cars to have brought round instead of three, all with four doors: pickups, SUVs and a van, work trucks, high end and
+  armoured. In a pickup the rest of your crew rides in the bed. They replace the sedan and the two-door muscle car.
+- A car for a turf: buy one in the turf's menu (Parking spots, on the unlock board under Cars) and put it where you want it, with
+  a see-through one to show where it will stand. Take it where you like. Left behind, it's back on its spot after 4 minutes, for free;
+  wrecked, after 10, for a tenth of its price. Lose the turf and it waits, wrecked, until you win it back. Selling pays half.
+- Two new nodes on the board, Parking spots and Work trucks. Muscle car is now High end, and Armoured SUV is Armoured cars: who had
+  them keeps them.
+- Fixed: the medic couldn't hand you a Zombix. The call that was used gives weapons only; now it goes through the game's own
+  inventory, as when you buy one. Only on game build 1.0.2.1.
+- Fixed: the crew could still end up on the roof of a car. The check asked the game where they sat and never got an answer; now it
+  looks at where their heads are, and when that fails only the first three seats are used, or the whole of a pickup.
+
 ## 0.6.0 (2026-12-15)
 
 Played five times in the game (tests 039 to 043): the menu, the board, hiring, building with the ghost, guards, a drive-by,

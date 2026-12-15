@@ -36,7 +36,7 @@ const CrewMember* readyNear(int trade, float dist) {
     return best;
 }
 
-int ridePrice(int which) { return int(std::lround(float(kRides[which].price) * (1.f - 0.1f * float(specSkill(spec::Mechanic))) / 5.f)) * 5; }
+int carDiscount(int price) { return int(std::lround(float(price) * (1.f - 0.1f * float(specSkill(spec::Mechanic))) / 5.f)) * 5; }
 
 // ---- Learning a trade --------------------------------------------------------------------------------------------------
 void learnTrade(int rid, int s) {
@@ -161,14 +161,16 @@ void medicTick() {  // on foot, every 250 ms
     g_handing = true;
     post([rid] {
         const int before = zombix::countOf(zombix::g_item);
-        const bool ok = giveWeapon(me(), zombix::g_item) != FALSE;  // it gives any item, not only weapons
-        for (int i = 0; ok && i < 30 && zombix::countOf(zombix::g_item) <= before; ++i) jobWait(50);
+        const pocket::Answer got = zombix::inventory() == -1 || !zombix::known(zombix::g_item) ? pocket::NotReady : pocket::add(me(), zombix::g_item, 1);
+        for (int i = 0; got == pocket::Taken && i < 60 && zombix::countOf(zombix::g_item) <= before; ++i) jobWait(50);
         const int after = zombix::countOf(zombix::g_item);
         g_handing = false;
-        logf("zombix: given %d, had %d, now %d", int(ok), before, after);
+        logf("zombix: %s, had %d, now %d", pocket::kAnswers[got], before, after);
         if (after > before) return handed(rid);
-        g_specReady[rid] = now() + 60000;  // nothing came of it: not again and again
-        if (const Recruit* q = recruitById(rid)) notifyf("%s couldn't hand you the Zombix. They'll try again in a minute.", q->name.c_str());
+        static int failed = 0;
+        g_specReady[rid] = now() + (++failed < 3 ? 60000 : 3600000);  // nothing came of it: not again and again
+        const Recruit* q = recruitById(rid);
+        if (q && failed == 1) notifyf("%s couldn't hand you the Zombix.", q->name.c_str());
     });
 }
 

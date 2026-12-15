@@ -31,6 +31,7 @@ struct Ent {
     uint64_t leaveAt = 0;  // getting out takes a moment, and another order meanwhile calls it off
     std::set<uint64_t> hitBy;
     float engine = 1000.f, body = 1000.f;  // of a car
+    uint64_t model = 0;
 };
 static std::map<uint64_t, Ent> W;
 static uint64_t g_nextEnt = 100;
@@ -40,6 +41,8 @@ static int g_nextBlip = 1, g_maxBlips = 100000, g_stars = 0, g_maxStars = 5;
 static bool g_god = true, g_roads = true;
 static float g_playerDps = 0;
 static int g_refuseModels = 0;  // percent
+static bool g_noBones = false;  // where a head is can't be had
+static int g_carRoom = 3;       // seats besides the driver's in every new car
 static bool g_loading = false;  // a save is being loaded
 static int g_busyOrders = 0;    // calls into the world meanwhile
 static std::map<std::pair<int, uint64_t>, int> g_busyBy;  // by which fiber, which native
@@ -57,7 +60,7 @@ static Ent* ent(uint64_t i) { auto f = W.find(i); return f == W.end() ? nullptr 
 static std::map<uint32_t, int> g_ammo;  // the player's, by type (here: the weapon itself)
 static uint32_t g_inHand = 0, g_given = 0;
 static bool g_refuseGuns = false;
-static uint32_t g_itemKnown = 0;       // an item in the game's list, besides weapons
+static uint32_t g_itemKnown = 0x2D06662E;       // an item in the game's list, besides weapons
 static std::map<uint32_t, int> g_bag;  // what the player has
 static bool g_noRoom = false;
 static uint64_t g_id, g_arg[40], g_ret[16];
@@ -86,7 +89,18 @@ uint64_t* nativeCall() {
     Ent* e = ent(g_arg[0]);
     switch (g_id) {
         case id::PLAYER_PED_ID: re(kMe); break;
-        case id::GET_ENTITY_COORDS: if (e) { Vector3 p = e->car && ent(e->car) ? ent(e->car)->pos : e->pos; if (e->seat >= 3) p.z += 1.1f; rv(p); } break;  // on the roof
+        case id::GET_ENTITY_COORDS: if (e) { Vector3 p = e->car && ent(e->car) ? ent(e->car)->pos : e->pos; rv(p); } break;  // in a car you are where the car is, as in the game
+        case 0x41A551CEC0BD72F7ull: g_ret[0] = g_noBones ? uint64_t(uint32_t(-1)) : 7; break;  // a ped's head
+        case 0xCB97E35A7D305AF1ull:
+            if (e) {  // two in front, two behind them, the rest on the roof or in the bed
+                const bool in = e->car && ent(e->car);
+                Vector3 p = in ? ent(e->car)->pos : e->pos, o = vec(0, 0, 0.6f);
+                if (in) o = e->seat >= 3 ? vec(0, -2.f, 1.4f) : vec(e->seat == 0 || e->seat == 2 ? 0.4f : -0.4f, e->seat > 0 ? -0.6f : 0.3f, 0.6f);
+                const float h = in ? ent(e->car)->h : 0.f;
+                p.x += o.x * std::cos(h) - o.y * std::sin(h), p.y += o.x * std::sin(h) + o.y * std::cos(h), p.z += o.z;
+                rv(p);
+            }
+            break;
         case id::GET_ENTITY_HEADING: if (e) rfv(e->h); break;
         case id::DOES_ENTITY_EXIST: g_ret[0] = e != nullptr; break;
         case id::IS_ENTITY_DEAD: g_ret[0] = !e || e->hp <= 0; break;
@@ -138,13 +152,9 @@ uint64_t* nativeCall() {
         case 0xC090DDB8AFB2AB20ull: if (e && e->car && e->seat < 3) e->leaveAt = g_simTime + 900; break;  // from the outside it doesn't work
         case 0xCA847381CFB51BD1ull: if (e) e->leaveAt = 0; break;                                  // told to follow: stays in
         case 0x834CDF67555CB075ull: if (e) leaveCar(*e); break;
-        case 0x6DEF2C9A2589560Cull: g_ret[0] = e ? uint64_t(e->kind) : 0; break;
-        case 0xD3651963B68394E5ull: {                                                              // seen from a car: who is there
-            Vector3 o = V(2);
-            if (e) o.x -= e->pos.x, o.y -= e->pos.y, o.z -= e->pos.z;
-            rv(o);
-            break;
-        }
+        case 0x6DEF2C9A2589560Cull: g_ret[0] = e ? e->model ? e->model : uint64_t(e->kind) : 0; break;
+        case 0xEA19D1F9563AA0E3ull: g_ret[0] = uint64_t(g_carRoom); break;
+        case 0x187C68171888220Cull: g_ret[0] = 6; break;
         case 0x8173B594DC070A03ull: {
             static std::vector<uint64_t> arr;
             arr.assign(5, 0);
@@ -196,13 +206,15 @@ static BOOL spawn(Kind k, Vector3 p, float h, Entity* out) {
     return TRUE;
 }
 BOOL spawnObject(uint64_t, Vector3 p, Object* o) { return spawn(KObj, p, 0, o); }
-BOOL spawnVehicle(uint64_t, Vector3 p, float h, Vehicle* o) { return spawn(KCar, p, h, o); }
+BOOL spawnVehicle(uint64_t m, Vector3 p, float h, Vehicle* o) { return spawn(KCar, p, h, o) && (W[o->a].model = m, TRUE); }
 static uint64_t g_lastPedModel = 0;
 BOOL spawnPed(uint64_t m, Vector3 p, float h, Ped* o) { g_lastPedModel = m; return spawn(KPed, p, h, o); }
 BOOL giveWeapon(Ped p, uint32_t w) {
     if (p.a == kMe) { if (g_refuseGuns) return FALSE; g_given = w; if (!g_noRoom) ++g_bag[w]; }
     return ent(p.a) != nullptr;
 }
+
+void* getGameBase() { return nullptr; }
 
 static uint64_t g_draws = 0;
 static FILE* g_shot = nullptr;  // one frame's drawing goes here: see tests/draw_shot.py
