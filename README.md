@@ -11,6 +11,10 @@
 
 <p align="center"><b>Gang turf wars for GTA VI story mode.</b> Start with two rookies, take the city block by block.</p>
 
+<p align="center">
+  <a href="https://aviary.at/open/?mod=vice-wars"><img src="https://aviary.at/img/install-badge.svg" alt="Install with aVIary" height="36"></a>
+</p>
+
 > [!CAUTION]
 > **Own your copy of the game.** This mod does not support or condone piracy. Use it only with your own, legally
 > obtained copy of GTA VI. The repository contains no game code and no game data, and no help is given to get, crack
@@ -76,7 +80,9 @@ Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook). **Early devel
 
 ## Install
 
-Unzip the release into the game's `mods` folder (where `ViceHook.dll` is), so you get:
+**With [aVIary](https://aviary.at)**, a mod manager for GTA VI: press the button at the top of this page, or look for Vice Wars in the app.
+
+**By hand:** unzip the release into the game's `mods` folder (where `ViceHook.dll` is), so you get:
 
 ```
 mods/TurfWar.asi
