@@ -1,4 +1,4 @@
-"""The turf map on the website: python -I tools/site_map.py  ->  docs/map/turfs.json
+"""The turf map on the website: python -I tools/site_map.py  ->  docs/map/turfs.json and docs/map/plan.json
 
 Reads the turfs as the mod ships them (src/turfs_default.h) and adds what stands on each one
 (docs/map/places.json: names of real places, from gtadb.org, CC BY 4.0). Run it whenever the
@@ -56,3 +56,10 @@ for line in lines:
 (root / "docs" / "map" / "turfs.json").write_text(json.dumps(out, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
 missing = [t["name"] for t in out if t["name"] not in places]
 print(f"{len(out)} turfs written", f"(no places for: {', '.join(missing)})" if missing else "")
+
+# and the floor plan under it: every turf's area, the land, the districts
+import importlib.util  # noqa: E402
+spec = importlib.util.spec_from_file_location("site_plan", pathlib.Path(__file__).with_name("site_plan.py"))
+plan = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(plan)
+plan.main()

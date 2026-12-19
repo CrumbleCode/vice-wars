@@ -173,7 +173,7 @@
   <div class="sec-head">
     <p class="kick">The map</p>
     <h2>Who holds what</h2>
-    <p>This is the city as the mod starts it. Click a circle to see what stands there and what you could run from it.</p>
+    <p>This is the city as the mod starts it. Click a turf to see what stands there and what you could run from it.</p>
   </div>
   <div class="mapwrap">
     <div class="maptools">
@@ -192,7 +192,25 @@
     <div class="mapgrid">
       <div class="box" id="box">
         <svg id="turfmap" role="img" aria-label="Map of the turfs">
-          <g id="world"><g id="dots"></g><g id="keys"></g><g id="districts"></g><g id="turfs"></g><g id="tags"></g><g id="labels"></g></g>
+          <defs>
+            <pattern id="sea-grid" patternUnits="userSpaceOnUse" width="500" height="500">
+              <path d="M500 0H0V500" fill="none" stroke="#221a45" stroke-width="3"/>
+            </pattern>
+            <pattern id="streets" patternUnits="userSpaceOnUse" width="90" height="90" patternTransform="rotate(8)">
+              <path d="M90 0H0V90" fill="none" stroke="#2c2356" stroke-width="2.5"/>
+            </pattern>
+            <pattern id="yours" patternUnits="userSpaceOnUse" width="26" height="26" patternTransform="rotate(45)">
+              <rect width="9" height="26" fill="#fff" fill-opacity=".28"/>
+            </pattern>
+            <filter id="neon" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="14" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+            </filter>
+          </defs>
+          <g id="world">
+            <rect x="-40000" y="-40000" width="80000" height="80000" fill="url(#sea-grid)"/>
+            <g id="land"></g><g id="districts"></g><g id="turfs"></g><g id="mine"></g><g id="ring"></g>
+            <g id="tags"></g><g id="dnames"></g><g id="rnames"></g><g id="labels"></g>
+          </g>
         </svg>
         <div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">&minus;</button></div>
         <div id="tip" class="tip"></div>

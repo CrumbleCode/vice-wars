@@ -1,5 +1,6 @@
 // The turf map on the site. Data: map/turfs.json (written by tools/site_map.py from the mod's own turf table)
-// and map/world.json (outline dots of the land). Every turf also shows its gang's letters, not only a colour.
+// and map/plan.json (the floor plan: land, every turf's area and the districts, from tools/site_plan.py). Every turf also
+// shows its gang's letters, and yours are striped, so colour is never the only cue.
 {
 const $ = id => document.getElementById(id);
 const esc = v => String(v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -36,7 +37,7 @@ const KIND = {fence: 'fence', pawn: 'pawn shop', jewels: 'jeweller', loans: 'loa
   garage: 'garage', guns: 'guns', dock: 'marina', airstrip: 'airstrip', warehouse: 'warehouse', farm: 'RV park',
   gamble: 'gambling', church: 'church', home: 'homes', radio: 'radio mast', police: 'police', fire: 'fire station', tourist: 'sights'};
 
-let T = [], W = null, mode = 'owner', sel = null, view = {x: -2400, y: -5800, s: 0.3};
+let T = [], P = null, mode = 'owner', sel = null, view = {x: -2400, y: -5800, s: 0.3};
 const svg = $('turfmap'), world = $('world');
 const colour = t => mode === 'owner' ? (GANG[t.owner] || [0, '#888'])[1] : mode === 'type' ? TYPE[t.type][1] : STARC[t.stars];
 const stars = n => n ? `<span class="stars" aria-label="${n} of 5 stars">${'★'.repeat(n)}<s>${'★'.repeat(5 - n)}</s></span>` : '';
@@ -45,18 +46,31 @@ function size() { const r = svg.getBoundingClientRect(); return [r.width || 800,
 function apply() {
   const [w, h] = size();
   world.setAttribute('transform', `translate(${w / 2} ${h / 2}) scale(${view.s}) translate(${-view.x} ${view.y})`);
-  const min = 5 / view.s;
-  for (const c of $('turfs').children) c.setAttribute('r', Math.max(+c.dataset.r, min));
-  const names = view.s >= 0.55, tags = view.s >= 0.22;
-  for (const l of $('labels').children) { l.setAttribute('font-size', 13 / view.s); l.style.display = names ? '' : 'none'; }
-  for (const l of $('tags').children) { l.setAttribute('font-size', Math.min(+l.dataset.r * 0.62, 12 / view.s)); l.style.display = tags ? '' : 'none'; }
-  for (const l of $('districts').children) { l.setAttribute('font-size', 15 / view.s); l.style.display = view.s > 0.9 ? 'none' : ''; }
-  const d = $('dots'); if (d) d.setAttribute('stroke-width', 2.2 / view.s);
+  const names = view.s >= 0.5, tags = view.s >= 0.1;
+  for (const l of $('labels').children) { l.setAttribute('font-size', 12.5 / view.s); l.style.display = names ? '' : 'none'; }
+  for (const l of $('tags').children) { l.setAttribute('font-size', Math.min(+l.dataset.r * 0.62, 20 / view.s)); l.style.display = tags ? '' : 'none'; }
+  for (const l of $('dnames').children) {  // the districts when you look from far, the turfs when you come closer
+    l.setAttribute('font-size', (view.s < 0.06 ? 11 : 14) / view.s);
+    l.setAttribute('stroke-width', 4 / view.s);
+    l.style.display = view.s > 0.2 || view.s < 0.05 ? 'none' : '';
+  }
+  const shown = [];  // a district name that would sit on another stays away
+  for (const l of $('dnames').children) {
+    if (l.style.display === 'none') continue;
+    const b = l.getBBox();
+    if (shown.some(o => b.x < o.x + o.width && o.x < b.x + b.width && b.y < o.y + o.height && o.y < b.y + b.height)) l.style.display = 'none';
+    else shown.push(b);
+  }
+  for (const l of $('rnames').children) { l.setAttribute('font-size', 15 / view.s); l.setAttribute('stroke-width', 4 / view.s); l.style.display = view.s < 0.05 ? '' : 'none'; }
+  for (const l of $('labels').children) l.setAttribute('stroke-width', 3 / view.s);
 }
 function goTo(x, y, s) { view = {x, y, s}; apply(); }
 function draw() {
-  $('turfs').innerHTML = T.map((t, i) => `<circle data-i="${i}" data-r="${t.r}" cx="${t.x}" cy="${-t.y}" r="${t.r}" fill="${colour(t)}" fill-opacity="${t === sel ? .95 : .6}" stroke="${t === sel ? '#fff' : '#0d0a1a'}" stroke-width="${t === sel ? 3 : 1.2}" vector-effect="non-scaling-stroke"/>`).join('');
-  $('tags').innerHTML = T.map(t => `<text data-r="${t.r}" x="${t.x}" y="${-t.y}" dy=".35em" text-anchor="middle" fill="#0d0a1a" font-family="Barlow Condensed,sans-serif" font-weight="800" pointer-events="none">${esc(t.safe ? 'HOME' : (GANG[t.owner] || [0, 0, '?'])[2])}</text>`).join('');
+  const tag = t => t.safe ? 'HOME' : (GANG[t.owner] || [0, 0, '?'])[2];
+  $('turfs').innerHTML = T.map((t, i) => `<path data-i="${i}" d="${P.turfs[i]}" fill="${colour(t)}" fill-opacity="${t === sel ? .92 : .66}"/>`).join('');
+  $('mine').innerHTML = T.map((t, i) => t.owner === 'player' ? `<path d="${P.turfs[i]}" fill="url(#yours)"/>` : '').join('');
+  $('ring').innerHTML = sel ? `<path d="${P.turfs[T.indexOf(sel)]}" fill="none" stroke="#fff" stroke-width="3" vector-effect="non-scaling-stroke" filter="url(#neon)"/>` : '';
+  $('tags').innerHTML = T.map(t => `<text data-r="${t.r + 45}" x="${t.x}" y="${-t.y}" dy=".36em" text-anchor="middle" class="tag">${esc(tag(t))}</text>`).join('');
   legend(); apply();
 }
 function legend() {
@@ -64,10 +78,11 @@ function legend() {
   if (mode === 'owner') items = Object.values(GANG).map(([n, c, tag]) => [`<b>${tag}</b> ${esc(n)}`, c]);
   else if (mode === 'type') items = Object.values(TYPE).map(([n, c]) => [esc(n), c]);
   else items = [1, 2, 3, 4, 5].map(n => ['★'.repeat(n), STARC[n]]);
-  $('legend').innerHTML = items.map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('');
+  $('legend').innerHTML = items.map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join('') +
+    '<span><i class="striped"></i>Stripes: yours</span>';
 }
 function panel(t) {
-  if (!t) { $('panel').innerHTML = '<h3>Pick a turf</h3><p>Click a circle on the map. Home Block is yours from the start.</p>'; return; }
+  if (!t) { $('panel').innerHTML = '<h3>Pick a turf</h3><p>Click a turf on the map. Home Block is yours from the start.</p>'; return; }
   const g = GANG[t.owner] || [t.owner, '#888', '?'], ty = TYPE[t.type];
   const notes = [];
   if (t.safe) notes.push(['', 'Your own street. Nobody ever attacks it.']);
@@ -100,7 +115,7 @@ svg.addEventListener('pointermove', e => {
     view.x = drag.vx - dx / view.s; view.y = drag.vy + dy / view.s; apply();
     $('tip').style.display = 'none'; return;
   }
-  const c = e.target.closest('circle');
+  const c = e.target.closest('#turfs path');
   if (c) {
     const t = T[+c.dataset.i], r = $('box').getBoundingClientRect(), g = GANG[t.owner] || [t.owner];
     $('tip').innerHTML = `<b>${esc(t.name)}</b> · ${esc(g[0])} ${t.stars ? '<span class="stars">' + '★'.repeat(t.stars) + '</span>' : ''}`;
@@ -109,7 +124,7 @@ svg.addEventListener('pointermove', e => {
 });
 svg.addEventListener('pointerup', e => {
   svg.classList.remove('drag');
-  if (!moved) { const c = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('circle'); if (c) select(T[+c.dataset.i], false); }
+  if (!moved) { const c = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('#turfs path'); if (c) select(T[+c.dataset.i], false); }
   drag = null;
 });
 svg.addEventListener('pointerleave', () => { $('tip').style.display = 'none'; });
@@ -134,18 +149,16 @@ $('q').addEventListener('input', e => {
 new ResizeObserver(apply).observe(svg);
 
 function background() {
-  $('dots').outerHTML = `<path id="dots" d="${W.dots.map(p => `M${p[0]} ${-p[1]}h0`).join('')}" stroke="#3a3264" stroke-linecap="round" fill="none"/>`;
-  const k = W.keys;
-  $('keys').innerHTML = `<image href="map/keys.png" x="${k.x0}" y="${-k.y1}" width="${k.x1 - k.x0}" height="${k.y1 - k.y0}" preserveAspectRatio="none" style="image-rendering:pixelated" opacity=".9"/>`;
-  const ds = [...new Set(T.map(t => t.district))];
-  $('districts').innerHTML = ds.map(d => {
-    const ts = T.filter(t => t.district === d), x = ts.reduce((a, t) => a + t.x, 0) / ts.length, y = Math.max(...ts.map(t => t.y)) + 120;
-    return `<text x="${x}" y="${-y}" fill="#f5efff" fill-opacity=".85" text-anchor="middle" font-family="Barlow Condensed,sans-serif" font-weight="800" pointer-events="none">${esc(d)}</text>`;
-  }).join('');
-  $('labels').innerHTML = T.map(t => `<text x="${t.x}" y="${-t.y - t.r - 8}" fill="#f5efff" fill-opacity=".75" text-anchor="middle" font-family="Barlow,sans-serif" pointer-events="none">${esc(t.name)}</text>`).join('');
+  $('land').innerHTML = `<path d="${P.land}" class="coast-glow"/><path d="${P.land}" class="land"/><path d="${P.land}" fill="url(#streets)"/><path d="${P.land}" class="coast"/>`;
+  $('districts').innerHTML = P.districts.map(d => `<path d="${d.d}" class="district${d.starter ? ' starter' : ''}"/>`).join('');
+  $('dnames').innerHTML = P.districts.map(d => `<text x="${d.x}" y="${-d.y}" class="dname">${esc(d.name.toUpperCase())}</text>`).join('');
+  const reg = {};
+  for (const t of T) (reg[t.region] = reg[t.region] || []).push(t);
+  $('rnames').innerHTML = Object.entries(reg).map(([n, ts]) => `<text x="${ts.reduce((a, t) => a + t.x, 0) / ts.length}" y="${-ts.reduce((a, t) => a + t.y, 0) / ts.length}" class="dname region">${esc(n.toUpperCase())}</text>`).join('');
+  $('labels').innerHTML = T.map(t => `<text x="${t.x}" y="${-t.y + t.r * 0.55 + 14}" class="label">${esc(t.name)}</text>`).join('');
 }
-Promise.all([fetch('map/turfs.json').then(r => r.json()), fetch('map/world.json').then(r => r.json())]).then(([t, w]) => {
-  T = t; W = w;
+Promise.all([fetch('map/turfs.json').then(r => r.json()), fetch('map/plan.json').then(r => r.json())]).then(([t, p]) => {
+  T = t; P = p;
   const keys = T.filter(t => t.starter), [bw, bh] = size();
   const xs = keys.map(t => t.x), ys = keys.map(t => t.y);
   const fit = Math.min(bw / (Math.max(...xs) - Math.min(...xs) + 300), bh / (Math.max(...ys) - Math.min(...ys) + 300));
