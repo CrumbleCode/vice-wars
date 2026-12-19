@@ -36,7 +36,7 @@ Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook) and [VISE](htt
 
 ## Features
 
-- **The whole map**: 187 turfs in 33 districts, each on a real corner of the city: a strip of shops, a bar, a marina, a
+- **The whole map**: 187 turfs in 32 districts, each on a real corner of the city: a strip of shops, a bar, a marina, a
   yard. What stands there decides what a turf is worth and which rackets fit. Every gang has its own colour and badge
   on the game's own map, big and small. Add your own turfs from the menu or in `turfs.txt`.
 - **Key Lento to start**: the island where you begin is where you learn the game. The two strongest gangs hold nothing
