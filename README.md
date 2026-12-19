@@ -163,6 +163,9 @@ Wars says so at the start.
 - Balance can still be rough, and numbers may change.
 - Most turfs outside Key Lento were placed from map data and have not all been visited yet: some may be in an odd spot.
 - Hovering over a turf on the big map shows the game's own word for its circle, not the gang's name.
+- Coming from 0.7 or before: your save carries over. The map of 1.0.0 has turfs on real places, and a turf of yours
+  that isn't on it any more becomes the nearest new turf, so you keep as many as you had. The old `turfs.txt` stays as
+  `turfs.txt.0.7.bak`. Your menu key stays F11.
 - Saves from 0.2.0 keep their turf owners under the old gang ids: delete `TurfWar/turfs.txt` and
   `TurfWar/gangs.txt` to get the new gangs.
 

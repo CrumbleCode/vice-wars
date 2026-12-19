@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1 (2026-12-19)
+
+A fix for saves from 0.7 and before.
+
+- The map of 1.0.0 dropped 45 turfs of the old map for turfs on real places, and a save that held one of them lost it.
+  Now each of those becomes the nearest turf of the new map that isn't yours yet, with its stash, so you keep as many
+  turfs as you had; a notice at the start says how many moved. It happens once (the log says which went where).
+- An older `TurfWar.ini` without a menu key now gets F11, the key of every version before 1.0.0, instead of Delete. A new
+  `TurfWar.ini` still starts on Delete, and a key you picked yourself stays as it is.
+
 ## 1.0.0 (2026-12-19)
 
 The big one: Vice Wars on VISE, with the gangs on the game's own map, people you talk to through the game's own prompts,

@@ -36,7 +36,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "1.0.0";
+constexpr const char* kVersion = "1.0.1";
 
 // ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
 namespace id {
@@ -500,9 +500,10 @@ void loadConfig() {
                    "weapon=0xA0F6D6A7\n"
                    "max=7\n");
     if (!fresh) {
-        // TurfWar.ini from 0.0.1 had a toggle key on F10, which VODKA uses for its own menu: move to the new key.
+        // An older TurfWar.ini without a menu key (0.0.1 had a toggle on F10, which VODKA uses itself): F11, the key every
+        // version up to 0.7 used, so someone who upgrades keeps the key they know. Only a new TurfWar.ini starts on Delete.
         if (GetPrivateProfileIntW(L"keys", L"menu", 0, ini.c_str()) == 0)
-            WritePrivateProfileStringW(L"keys", L"menu", L"46", ini.c_str());
+            WritePrivateProfileStringW(L"keys", L"menu", L"122", ini.c_str());
     }
     g_cfg.menuKey = int(GetPrivateProfileIntW(L"keys", L"menu", VK_DELETE, ini.c_str()));
     g_cfg.playerGang = iniString(ini, L"player", L"name", "Your Crew");
@@ -968,6 +969,7 @@ void attachSpots() {
     loadShops();
 }
 void keepStarterEasy();
+void moveLostTurfs();
 void loadTurfs() {
     const std::wstring path = g_dataDir + L"\\turfs.txt";
     writeIfMissing(path, kDefaultTurfs);
@@ -1049,6 +1051,66 @@ void loadTurfs() {
     attachSpots();
     logf("%zu turfs in %zu districts loaded", g_turfs.size(), g_districts.size());
     keepStarterEasy();
+    moveLostTurfs();
+}
+
+#include "turfs_gone.h"
+// A save from 0.7 or before can hold turfs the map of 1.0.0 no longer has. Each one of yours goes to the nearest turf of the
+// new map that isn't yours yet, with its stash, so nobody has fewer turfs after the upgrade. Runs once: the old name leaves
+// the save. Turfs a gang held there simply go back to whoever the new map gives them.
+int g_movedTurfs = 0;
+void saveOwner(Turf& t);
+std::string utf8Of(const std::wstring& w) {
+    char out[1024];
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out, sizeof(out), nullptr, nullptr);
+    return out;
+}
+void moveLostTurfs() {
+    const std::wstring save = g_dataDir + L"\\save.ini";
+    std::vector<wchar_t> buf(1 << 16);
+    const DWORD n = GetPrivateProfileSectionW(L"owners", buf.data(), DWORD(buf.size()), save.c_str());
+    std::vector<std::string> lost;
+    for (const wchar_t* p = buf.data(); p < buf.data() + n && *p; p += wcslen(p) + 1) {
+        const std::wstring line(p);
+        const size_t eq = line.find(L'=');
+        if (eq == std::wstring::npos || utf8Of(line.substr(eq + 1)) != kPlayerId) continue;
+        const std::string name = utf8Of(line.substr(0, eq));
+        bool here = false;
+        for (const Turf& t : g_turfs) here = here || t.name == name || t.name == newName(name);
+        if (!here) lost.push_back(name);
+    }
+    for (const std::string& name : lost) {
+        const GoneTurf* g = nullptr;
+        for (const GoneTurf& o : kGoneTurfs)
+            if (name == o.name || newName(name) == o.name) g = &o;
+        Turf* best = nullptr;
+        float bestD = 1e9f;
+        if (g)
+            for (Turf& t : g_turfs) {
+                const float d = dist2d(vec(g->x, g->y, 0.f), t.center);
+                if (!t.safe && t.owner != kPlayerId && d < bestD) bestD = d, best = &t;
+            }
+        const std::wstring key = widen(name);
+        if (!best) {
+            logf("upgrade: %s is no longer on the map and has no place to go", name.c_str());
+            continue;
+        }
+        logf("upgrade: %s is no longer on the map; %s, %.0f m from it, is yours in its place (was %s)", name.c_str(),
+             best->name.c_str(), bestD, best->owner.c_str());
+        best->owner = kPlayerId;
+        saveOwner(*best);
+        const std::string stash = iniString(save, L"stash", key.c_str(), "");
+        if (!stash.empty()) {
+            const std::string mine = iniString(save, L"stash", widen(best->name).c_str(), "0");
+            char sum[64];
+            snprintf(sum, sizeof(sum), "%.0f", std::max(0., atof(stash.c_str())) + std::max(0., atof(mine.c_str())));
+            WritePrivateProfileStringW(L"stash", widen(best->name).c_str(), widen(sum).c_str(), save.c_str());
+            WritePrivateProfileStringW(L"stash", key.c_str(), nullptr, save.c_str());
+        }
+        WritePrivateProfileStringW(L"owners", key.c_str(), nullptr, save.c_str());
+        ++g_movedTurfs;
+    }
+    if (g_movedTurfs) logf("upgrade: %d turfs of yours moved to the new map", g_movedTurfs);
 }
 
 void shopsChangedHands(Turf& t);  // shopkeep.h
@@ -5738,6 +5800,9 @@ void mainFiber() {
             char key[32];
             snprintf(key, sizeof(key), "%s", keyName(g_cfg.menuKey).c_str());
             notifyf("Vice Wars %s: %zu turfs on the map. %s opens the menu.", kVersion, g_turfs.size(), key);
+            if (g_movedTurfs)
+                notifyf("The new map: %d of your turfs aren't on it any more. The nearest turfs are yours in their place.",
+                        g_movedTurfs);
             if (keroseneKey(g_cfg.menuKey) && keroseneRuns())
                 notifyf("%s is also one of Kerosene's keys. Choose another for Vice Wars in its menu: SETTINGS, Menu key (Delete, say).", key);
         }

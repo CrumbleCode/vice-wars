@@ -2124,9 +2124,26 @@ static void sHit() {
     setMenuKey(key0);
 }
 
+// A save from 0.7 with turfs far off that the map of 1.0.0 doesn't have, and a TurfWar.ini without a menu key.
+static void sUpgrade() {
+    run(4);
+    int mineN = 0;
+    for (auto& t : g_turfs)
+        if (mine(t)) printf("  turf %s (%s) stash %.0f\n", t.name.c_str(), g_districts[size_t(t.district)].name.c_str(), t.stash), ++mineN;
+    printf("  moved %d, menu key %d, mine %d\n", g_movedTurfs, g_cfg.menuKey, mineN);
+    CHECK(g_movedTurfs == 4);
+    CHECK(g_cfg.menuKey == VK_F11);
+    CHECK(mineN == 15);  // Home Block, the 10 of Key Lento and the 4 that moved
+    const std::wstring save = g_dataDir + L"\\save.ini";
+    CHECK(iniString(save, L"owners", L"Glassworks", "").empty());
+    moveLostTurfs();  // once only
+    CHECK(g_movedTurfs == 4);
+}
+
 static void scenario(const std::string& name) {
     rob::g_roll = [] { return 1.f; };  // no rivals' hold-ups but in "rob", and the random numbers as they were
     hit::g_roll = [] { return 1.f; };  // and no hits but in "hit"
+    if (name == "upgrade") return sUpgrade();
     if (name == "hit") return sHit();
     if (name == "roots") return sRoots();
     if (name == "spots") return sSpots();
