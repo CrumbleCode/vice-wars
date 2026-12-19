@@ -63,8 +63,16 @@ Build chain, load, notification, a turf circle on the map, overlay.
 - 0.7.0: 21 cars to choose from, and a car of its own for a turf. To check in game: the ghost of a car, which models have room in the bed.
 - To check in game: turf spots outside Key Lento, props on the ground, backup cars arriving, how fast it all goes.
 
+## Milestone 5c: the city itself (1.0.0, released)
+- On VISE: every gang's colour and badge on the game's own map, people you talk to through the game's own prompts.
+- 187 turfs in 33 districts on the real places of the city; what stands there sets what a turf is and which rackets fit.
+- Roots, the trade, hold-ups of the game's shops, hits, Key Lento as the place to learn.
+- To check in game: the trade page, cops and fences to talk to, rackets in the right building, the runner and the door
+  guards, a crew that fights a hit, the lookouts who see a hold-up, a dealer's weapons that are free the second time.
+
 ## Milestone 5b: more customization
-- Gang name from the menu, tags, car paint; rename members; specialists in the crew.
+- Built in 1.0.0, not all played yet: gang name from the menu and tags (seen), car paint, gang cars, a repair bay,
+  renaming, ranks (seen) and jobs.
 - In-game turf editor: draw, move, rename and delete turfs; turn regions on or off.
 - Sliders for pacing and difficulty (income, wages, counter-attacks, defenders, police).
 
@@ -74,7 +82,13 @@ Build chain, load, notification, a turf circle on the map, overlay.
   lieutenant takes over with a new personality.
 - Feuds, truces and alliances between gangs; personalities drive who attacks whom.
 
+## Milestone 7: loot, inventory and stash
+- Beat a raid, a drive-by or a hit, or win a war, and besides money there's loot: weapons, ammo, vests, cars or other
+  things.
+- What you get is kept: an inventory you carry and a stash at home (or on a turf), and you can use it: arm yourself or
+  your crew, wear a vest, drive the car, or sell it.
+
 ## Later
 - Side jobs between wars (debt collection, deliveries, drive-bys that weaken a turf before a war).
-- Revive downed crew; take control of a crew member.
+- Take control of a crew member.
 - Stats screen and a leaderboard of the gangs.

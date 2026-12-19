@@ -92,7 +92,7 @@ void loadBuilds() {
         const auto f = split(l, '|');
         t = nullptr;
         for (Turf& x : g_turfs)
-            if (x.name == f[0] && !x.safe) t = &x;
+            if ((x.name == f[0] || x.name == newName(f[0])) && !x.safe) t = &x;
         if (!t || f.size() < 4) {
             t = nullptr;
             continue;
@@ -147,7 +147,7 @@ void robEquipment(Turf& t, const std::string& who) {
     for (const RacketSlot& s : t.rackets) {
         if (s.kind < 0 || !kRackets[s.kind].money) continue;
         const int have = unitsPlaced(t, s.kind);
-        const float share = (0.25f - 0.05f * float(t.security)) * (has(node::HiddenRooms) ? 0.5f : 1.f);
+        const float share = (0.25f - 0.05f * float(t.security)) * (has(node::HiddenRooms) ? 0.5f : 1.f) * (rootStep(t) >= 3 ? 0.5f : 1.f);
         const int gone = dropEquipment(t, s.kind, std::min(have - 1, int(std::ceil(float(have) * share))));
         if (gone <= 0) continue;
         notifyf("%s carried off %d of the %d pieces of equipment of your %s in %s.", who.c_str(), gone, have, lowerFirst(kRackets[s.kind].name).c_str(), t.name.c_str());
@@ -380,7 +380,7 @@ void putPiece(Turf& t, int kind, const Vector3& pos, float face) {
 }
 int piecesPlaced(const Turf& t) {  // yours, without what belongs to the rackets
     int n = 0;
-    for (const Piece& p : t.pieces) n += p.kind < kRacketPiece;
+    for (const Piece& p : t.pieces) n += p.kind < kRacketPiece && p.kind != kBayPiece;
     return n;
 }
 
@@ -418,7 +418,8 @@ void openRacket(size_t ti, int kind) {
     const Racket& r = kRackets[kind];
     if (!canBuild(t)) return;
     if (!has(r.need)) return notifyf("%s first needs %s on the unlock board.", r.name, kNodes[r.need].name);
-    if (kind == racket::Dock && !t.water) return notifyf("No water here for a dock.");
+    if (kind == racket::Dock && !t.water && !(t.fits >> kind & 1u)) return notifyf("No water here for a dock.");
+    if (!fits(t, kind)) return notifyf("%s has no place for a %s: %s.", t.name.c_str(), lowerFirst(r.name).c_str(), t.about.c_str());
     const int sort = turfSort(t);
     if (sort && sort != (r.money ? 1 : 2))
         return notifyf("%s is for %s. Close what is there first if you want something else.", t.name.c_str(), sort == 1 ? "making money" : "services");
@@ -560,7 +561,9 @@ void buyPiece(size_t ti, int kind) {
     const PieceInfo& k = kPieces[kind];
     if (!canBuild(t)) return;
     if (!has(k.need)) return notifyf("%s first needs %s on the unlock board.", k.name, kNodes[k.need].name);
-    if (piecesPlaced(t) >= kSecurity[t.security].pieces)
+    if (kind == kBayPiece) {
+        if (std::any_of(t.pieces.begin(), t.pieces.end(), [](const Piece& p) { return p.kind == kBayPiece; })) return notifyf("One repair bay on a turf is enough.");
+    } else if (piecesPlaced(t) >= kSecurity[t.security].pieces)
         return notifyf("%s has no room for more than %d pieces. Better security makes room.", t.name.c_str(), kSecurity[t.security].pieces);
     Vector3 pos;
     float face;
@@ -695,6 +698,7 @@ void turfVisit(int here) {
             s.waiting = false, s.clock = 0.f;
             const double worth = std::floor(12.0 * double(racketRate(t, s, true)));
             addCash(worth, "dock");
+            countEarned(t, worth);
             notifyf("What the boat left at the dock in %s: +%s.", t.name.c_str(), money(worth).c_str());
         }
         static uint64_t nextMeal = 0;
@@ -711,26 +715,6 @@ void turfVisit(int here) {
                 if (c.deadAt == 0) feed(c.ped);
         }
     }
-}
-
-// The bagman: the stash of every turf, brought to you every 5 minutes.
-void bagmanMinute() {
-    static int minutes = 0;
-    if (!has(node::Bagman) || ++minutes < 5) return;
-    minutes = 0;
-    double got = 0;
-    int stops = 0;
-    for (Turf& t : g_turfs) {
-        if (!mine(t) || t.stash < 1.f || underAttack(int(&t - g_turfs.data()))) continue;
-        const District* d = districtOf(t);
-        got += double(t.stash) * (d && d->boss ? 1.0 : 0.9) * (1.0 + double(kBooks[specSkill(spec::Books)]));
-        t.stash = 0.f;
-        ++stops;
-    }
-    got = std::floor(got);
-    if (got < 1) return;
-    addCash(got, "bagman");
-    if (got >= 25) notifyf("The bagman did his round of %d turfs: +%s.", stops, money(got).c_str());
 }
 
 // ---- Men of the turf's own (security level 2 and up) --------------------------------------------------------------
@@ -779,8 +763,10 @@ void muscleTick() {
                 };
                 const Turf& tt = g_turfs[ti];
                 const float a = frand(0.f, 6.2831853f), d = tt.radius * frand(0.15f, 0.6f);
-                Vector3 pos = vec(tt.center.x - std::sin(a) * d, tt.center.y + std::cos(a) * d, coords(me()).z);
-                if (!streetLevel(&pos, pos.z)) return drop();  // a roof or a drop: another spot in a second
+                Vector3 pos = vec(tt.center.x - std::sin(a) * d, tt.center.y + std::cos(a) * d, coords(me()).z), hang = tt.center;
+                float roam = tt.radius * 0.5f;
+                if (doorSpot(tt, coords(me()).z, &pos, &hang)) roam = 4.f;  // at the door of one of its businesses
+                else if (!streetLevel(&pos, pos.z)) return drop();  // a roof or a drop: another spot in a second
                 Ped p;
                 if (!makePed(lookModel(g_look), pos, frand(0.f, 6.2831853f), &p)) return drop();
                 Guard* gd = find();
@@ -792,7 +778,7 @@ void muscleTick() {
                 applyRecruit(p, muscleStats(tt.security >= 3 ? 2 : 1));
                 hardenCrew(p);
                 makeOurs(p, false);
-                TASK::TASK_WANDER_IN_AREA(p, tt.center, tt.radius * 0.5f, 2.f, 10.f, FALSE);
+                TASK::TASK_WANDER_IN_AREA(p, hang, roam, 2.f, 10.f, FALSE);
             });
         }
     }

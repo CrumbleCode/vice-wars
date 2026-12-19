@@ -251,27 +251,42 @@ int ammoPrice(uint32_t weapon) {  // a tenth of what the weapon costs
     const StockInfo* s = stockOf(weapon);
     return s ? std::clamp(gearPrice(s->price) / 10, 30, 1500) : 100;
 }
+// Bought from this dealer before: free from them from then on. Only the ammo costs each time.
+bool soldBefore(const Recruit& r, uint32_t weapon) { return std::find(r.sold.begin(), r.sold.end(), weapon) != r.sold.end(); }
 void buyStock(int rid, int i) {
     const Recruit* r = recruitById(rid);
     const CrewMember* c = withYou(rid, kTalkRange);
     const StockInfo& s = kStock[i];
     if (!r || !c || r->spec != s.dealer || isDead(me())) return;
     if (tradeSkill(*r) < s.skill) return notifyf("%s can't get hold of that yet.", r->name.c_str());
-    const int price = gearPrice(s.price);
-    if (!pay(price, "dealer")) return;
+    const bool again = soldBefore(*r, s.hash);
+    const int price = again ? 0 : gearPrice(s.price);
+    if (price && !pay(price, "dealer")) return;
     if (!giveWeapon(me(), s.hash)) {
-        addCash(price, "dealer refund");
+        if (price) addCash(price, "dealer refund");
         logf("dealer: the game refused %s", s.name);
-        return notifyf("You can't take the %s now. You keep your money.", s.name);
+        return notifyf(price ? "You can't take the %s now. You keep your money." : "You can't take the %s now.", s.name);
     }
-    post([rid, i, price] {  // it lands some frames later, or not at all: you carry two long guns and two handguns at most
+    post([rid, i, price, again] {  // it lands some frames later, or not at all: you carry two long guns and two handguns at most
         const StockInfo& g = kStock[i];
         const auto got = [&g] { return WEAPON::HAS_PED_GOT_WEAPON(me(), g.hash, 0, FALSE) || zombix::countOf(g.hash) > 0; };
         for (int k = 0; k < 30 && !got(); ++k) jobWait(50);
         if (!got()) {
-            addCash(price, "dealer refund");
+            if (price) addCash(price, "dealer refund");
             logf("dealer: %s never arrived", g.name);
-            return notifyf("No room for the %s: you carry two long guns and two handguns at most. You keep your money.", g.name);
+            return notifyf(price ? "No room for the %s: you carry two long guns and two handguns at most. You keep your money."
+                                 : "No room for the %s: you carry two long guns and two handguns at most.", g.name);
+        }
+        if (Recruit* d = recruitById(rid); d && !again) d->sold.push_back(g.hash), saveRoster();
+        if (again) {  // the gun is free; the ammo for it isn't
+            const int ammo = ammoPrice(g.hash);
+            const bool full = g_bank.cash >= ammo && fillAmmo(g.hash);
+            if (full) addCash(-ammo, "ammo");
+            if (!PED::IS_PED_IN_ANY_VEHICLE(me(), FALSE, FALSE, FALSE)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, me(), g.hash, TRUE, 0, FALSE, FALSE, 0);
+            logf("dealer: %s again, free; ammo %s", g.name, full ? money(ammo).c_str() : "not bought");
+            if (const CrewMember* d = withYou(rid, 60.f)) say(d->ped, "Kept it for you.", 3000);
+            return full ? notifyf("%s, yours again for free. All the ammo you can carry: -%s.", g.name, money(ammo).c_str())
+                        : notifyf("%s, yours again for free. Ammo costs %s; you have %s.", g.name, money(ammo).c_str(), money(g_bank.cash).c_str());
         }
         fillAmmo(g.hash);
         if (!PED::IS_PED_IN_ANY_VEHICLE(me(), FALSE, FALSE, FALSE)) {
@@ -281,7 +296,7 @@ void buyStock(int rid, int i) {
         logf("dealer: %s for you, in your hand: %08X", g.name, weaponInHand());
         static const char* const lines[] = {"Pleasure doing business.", "You didn't get it from me.", "Looks good on you.", "Point it the other way."};
         if (const CrewMember* d = withYou(rid, 60.f)) say(d->ped, pick(lines), 3500);
-        notifyf("%s, with all the ammo you can carry: -%s.", g.name, money(price).c_str());
+        notifyf("%s, with all the ammo you can carry: -%s. From now on it's free from them; only ammo costs.", g.name, money(price).c_str());
     });
 }
 void buyAmmo(int rid) {
@@ -407,13 +422,18 @@ std::vector<Item> talkPageItems() {
         for (int i = 0; i < kStockCount; ++i) {
             const StockInfo& s = kStock[i];
             if (s.dealer != r->spec) continue;
-            const int price = gearPrice(s.price);
-            Item it = action(s.name, "For yourself, with all the ammo you can carry.", [rid, i] { buyStock(rid, i); }, money(price));
+            const bool again = soldBefore(*r, s.hash);
+            const int price = gearPrice(s.price), ammo = ammoPrice(s.hash);
+            Item it = again ? action(s.name, "Bought from " + r->name + " before: free whenever you want it. Only the ammo costs: " + money(ammo) + ".",
+                                     [rid, i] { buyStock(rid, i); }, "free, ammo " + money(ammo))
+                            : action(s.name, "For yourself, with all the ammo you can carry. Pay once: after that " + r->name + " gives it to you for free; only ammo costs.",
+                                     [rid, i] { buyStock(rid, i); }, money(price));
+            if (again) it.mark = Item::Owned;
             if (skill < s.skill) {
                 it.mark = Item::Locked;
                 it.value = std::string("once ") + levelForSkill(s.skill);
                 it.desc = "LOCKED. The longer " + r->name + " walks with you, the better they know who to call. This one comes at skill " + std::to_string(s.skill) + ".";
-            } else {
+            } else if (!again) {
                 it = nodeGated(it, node::None, price);
             }
             items.push_back(it);
@@ -425,7 +445,7 @@ std::vector<Item> talkPageItems() {
                                          [rid] { talkAway(rid); }, left ? "in " + mmss(left) : stars ? money(starPrice(stars)) : std::string("no stars")),
                                   node::None, left ? 0 : starPrice(stars)));
     } else {
-        items.push_back(action("What they do for you", std::string(k.how) + " Now: " + k.skill[skill - 1] + ".", [] {}, left ? "in " + mmss(left) : "ready"));
+        items.push_back(action("What they do for you", std::string(k.how) + " Now: " + k.skill[skill - 1] + ".", readOnly, left ? "in " + mmss(left) : "ready"));
     }
     items.push_back(action("Their page", "Loyalty, level, gear and orders.", [rid] { g_memberId = rid, g_page = PageMember; }));
     items.push_back(action("Main menu", "The rest of the menu.", [] { g_page = PageMain; }));

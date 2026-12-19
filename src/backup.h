@@ -75,7 +75,7 @@ int backupSeats() { return has(node::FullCar) ? 4 : 2; }
 std::vector<int> backupCrew() {  // who would come from your reserve
     std::vector<const Recruit*> home;
     for (const Recruit& r : g_roster)
-        if (r.post == "reserve" && r.hospital == 0 && !isLive(r.id) && !inBackup(r.id)) home.push_back(&r);
+        if (r.post == "reserve" && r.hospital == 0 && r.job < 0 && !isLive(r.id) && !inBackup(r.id)) home.push_back(&r);
     std::sort(home.begin(), home.end(), [](const Recruit* a, const Recruit* b) { return a->tier * 100 + a->level > b->tier * 100 + b->level; });
     std::vector<int> out;
     for (const Recruit* r : home)
@@ -143,7 +143,8 @@ void makeBackup(int bid, int slot, int price) {
                 jobWait(400);
                 continue;
             }
-            const std::string model = has(node::ArmouredCar) ? "granger3600lx" : "tailgater2";
+            const int ours = tries < 2 ? gangCar(size_t(slot)) : -1;  // your gang's car; the old one when the game won't have it
+            const std::string model = ours >= 0 ? kCars[ours].model : has(node::ArmouredCar) ? "granger3600lx" : "tailgater2";
             const uint64_t key = modelKey(model);
             if (!loadModel(key, 4000)) logf("car %s not loaded in time, trying anyway", model.c_str());
             const bool made = spawnVehicle(key, vec(from.x, from.y, from.z + 1.f), face, &car) && car.valid();
@@ -155,7 +156,8 @@ void makeBackup(int bid, int slot, int price) {
             }
             vh::invoke<void>(id::SET_ENTITY_VISIBLE, car, TRUE);
             vh::invoke<void>(id::SET_ENTITY_AS_MISSION_ENTITY, car, TRUE, TRUE);
-            if (has(node::ArmouredCar)) VEHICLE::SET_VEHICLE_STRONG(car, TRUE);
+            if (has(node::ArmouredCar) || (ours >= 0 && kCars[ours].group == Armoured)) VEHICLE::SET_VEHICLE_STRONG(car, TRUE);
+            paintOurs(car);
             for (int rid : who) {
                 Backup::Ally a;
                 a.rid = rid;

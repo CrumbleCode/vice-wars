@@ -8,9 +8,9 @@ enum Id {
     None = -1,
     Soldiers, Medic, BootCamp, Enforcers, BiggerGang, OldHeads, Hitters, MadeMen,                           // crew
     StreetGuns, LightVests, CloseQuarters, StreetPlates, BulkDeals, HeavyHitters, HeavyPlates, Military,    // weapons
-    BackupCar, CrewRide, Garage, WorkTrucks, FullCar, QuickResponse, MuscleCar, ArmouredCar, ArmouredRide, SecondCar,  // cars
+    BackupCar, CrewRide, Garage, RepairBay, WorkTrucks, FullCar, QuickResponse, MuscleCar, ArmouredCar, ArmouredRide, SecondCar,  // cars
     Checkpoint, Barricades, Fortify, CityFixer, Strongholds, Kingpin,  // turfs
-    BetterGear, DirtyWork, RoomToGrow, Chemistry, ProGear, HighRollers, Bagman, HiddenRooms, BigBusiness, WholeBuilding, HeavyGear, SecondRacket, Factory, TopGear,  // money
+    BetterGear, DirtyWork, RoomToGrow, Chemistry, ProGear, HighRollers, Bagman, HiddenRooms, BigBusiness, WholeBuilding, HeavyGear, SecondRacket, Factory, TopGear, CornerBoys, Wholesale,  // money
     GreaseMonkeys, BackDoors, Regulars, TrainingGround, CleanMoney, HouseholdName, Institution,  // services
     Threads, Colours, HangOut, WordOnTheStreet, BlockParty, GoodPress, Feared, Legend,                      // style
     StreetMedic, CornerDealer, Spotter, Gearhead, GunCollector, CookedBooks, Coach, SmoothTalker, ArmySurplus, Fireworks,  // specialists
@@ -59,6 +59,7 @@ const NodeInfo kNodes[node::Count] = {
     {"backup", BranchCars, "Backup car", 25, node::None, "Call a car with two of your people during a fight. Whoever is in reserve comes; hired guns fill the rest."},
     {"ride", BranchCars, "Crew ride", 40, node::None, "Have a car brought round, anywhere: pickups, SUVs and a van, all with four doors. In a pickup the rest of your crew rides in the bed."},
     {"garage", BranchCars, "Parking spots", 60, node::CrewRide, "Buy a car for a turf of yours. It stands there for you, and comes back there when you lose it or wreck it."},
+    {"bay", BranchCars, "Repair bay", 70, node::CrewRide, "Put a repair bay on a turf of yours, next to whatever else is there: drive up to it and your car is as new, at once. It resprays cars too."},
     {"trucks", BranchCars, "Work trucks", 90, node::CrewRide, "Five big pickups with a double cab, for the whole crew and for where the road stops."},
     {"fullcar", BranchCars, "Full car", 90, node::BackupCar, "Four people in the backup car instead of two."},
     {"quick", BranchCars, "Quick response", 100, node::BackupCar, "Backup again after 6 minutes instead of 10."},
@@ -81,7 +82,7 @@ const NodeInfo kNodes[node::Count] = {
     {"chem", BranchMoney, "Chemistry", 90, node::DirtyWork, "The drug lab."},
     {"gear3", BranchMoney, "Professional gear", 130, node::BetterGear, "Equipment, tier 3, for every money racket."},
     {"rollers", BranchMoney, "High rollers", 140, node::BetterGear, "The back room."},
-    {"bagman", BranchMoney, "Bagman", 150, node::DirtyWork, "Every 5 minutes someone brings you the stash of all your turfs, for a tenth of it (nothing in districts you run)."},
+    {"bagman", BranchMoney, "Bagman", 150, node::DirtyWork, "Every 5 minutes someone brings you the stash of all your turfs, the new ones too, for a tenth of it at most (nothing in districts you run)."},
     {"hidden", BranchMoney, "Hidden rooms", 160, node::RoomToGrow, "Rivals see half of what you have: they come for your money rackets less often, and find half as much to carry off."},
     {"big", BranchMoney, "Big business", 200, node::Chemistry, "The money press and the crypto cabin."},
     {"room4", BranchMoney, "The whole building", 220, node::RoomToGrow, "Money rackets up to size 4: room for 11 pieces of equipment."},
@@ -89,6 +90,9 @@ const NodeInfo kNodes[node::Count] = {
     {"slot2", BranchMoney, "Second racket", 400, node::BigBusiness, "Room for two rackets on every turf, of the same sort."},
     {"room5", BranchMoney, "Factory", 420, node::WholeBuilding, "Money rackets up to size 5: room for 14 pieces of equipment."},
     {"gear5", BranchMoney, "Top of the line", 480, node::HeavyGear, "Equipment, tier 5, for every money racket: the best there is."},
+
+    {"corners", BranchMoney, "Corner boys", 45, node::None, "Your streets sell half as much again of what you make."},
+    {"wholesale", BranchMoney, "Wholesale contacts", 240, node::CornerBoys, "What your streets can't sell still goes for a quarter more, and for half more through a fence."},
 
     {"grease", BranchServices, "Grease monkeys", 35, node::None, "The chop shop."},
     {"doors", BranchServices, "Back doors", 60, node::None, "The gun workshop and the back-alley clinic."},
@@ -99,7 +103,7 @@ const NodeInfo kNodes[node::Count] = {
     {"service5", BranchServices, "Institution", 380, node::HouseholdName, "Services up to level 5."},
 
     {"threads", BranchStyle, "Threads", 15, node::None, "Eight more looks for your crew."},
-    {"colours", BranchStyle, "Colours", 25, node::None, "Pick the colour of your turfs on the map."},
+    {"colours", BranchStyle, "Colours", 25, node::None, "Pick the colour of your turfs on the map, and of the cars your gang drives."},
     {"hangout", BranchStyle, "Hang-out", 50, node::Threads, "Sofas, speakers, a pool table: base pieces that make a turf earn more."},
     {"word", BranchStyle, "Word on the street", 60, node::Threads, "15% more street cred from everything."},
     {"party", BranchStyle, "Block party", 80, node::HangOut, "Throw a party on a turf: the district cools down and people talk about you."},
@@ -107,7 +111,7 @@ const NodeInfo kNodes[node::Count] = {
     {"feared", BranchStyle, "Feared", 220, node::GoodPress, "Rivals bring 15% fewer people."},
     {"legend", BranchStyle, "Legend", 600, node::Feared, "Another 25% street cred, and everything you build is 10% cheaper."},
 
-    {"streetmedic", BranchSpecialists, "Street medic", 25, node::None, "Teach someone where to get Zombix: stand close to them and they hand you some, to take when you need it."},
+    {"streetmedic", BranchSpecialists, "Street medic", 25, node::None, "Teach someone to save lives: they get crew who are down back on their feet, with some luck, and hand you Zombix."},
     {"cornerdealer", BranchSpecialists, "Corner dealer", 30, node::None, "Teach someone to deal in pistols, revolvers and SMGs. You buy from them on the spot, with ammo."},
     {"spotter", BranchSpecialists, "Spotter", 40, node::None, "Teach someone to keep their ears open: you hear of an attack sooner."},
     {"gearhead", BranchSpecialists, "Gearhead", 50, node::None, "Teach someone to fix cars: stand by your damaged car together. Rides get cheaper too."},
@@ -136,8 +140,8 @@ const LoyaltyLevel kLoyalty[] = {
     {30, "Reliable", "can learn a trade; 5% more health", "Ready to learn a trade: see their page in the roster.", 0.05f, 0, 1.f},
     {90, "Trusted", "10% more health, +3 aim", "Tougher, and a better shot.", 0.10f, 3, 1.f},
     {220, "Ride or die", "skill 2 in their trade; 15% more health, +5 aim, a quarter off their wage", "Better at their trade, for less of a wage.", 0.15f, 5, 0.75f},
-    {600, "Family", "skill 3 in their trade; 25% more health, +8 aim, half the wage, and they never walk out on you",
-     "The best there is at their trade, for half the wage. They'll never leave you.", 0.25f, 8, 0.5f},
+    {600, "Family", "skill 3 in their trade; 25% more health, +8 aim, half the wage, and they stay with you when the money runs out",
+     "The best there is at their trade, for half the wage. They'll stay when the money runs out.", 0.25f, 8, 0.5f},
 };
 constexpr int kLoyaltyLevels = int(sizeof(kLoyalty) / sizeof(kLoyalty[0]));
 constexpr float kLoyalMinute = 1.f, kLoyalWon = 12.f, kLoyalLost = 5.f, kLoyalHeld = 8.f, kLoyalShot = 4.f, kLoyalUnpaid = -10.f;
@@ -154,8 +158,8 @@ struct SpecInfo {
 };
 const SpecInfo kSpecs[spec::Count] = {
     {"medic", "Medic", "medic", "Medic", node::StreetMedic, 400,
-     "Hands you Zombix when you stand close, to take when you need it. Whoever goes down near them is out of hospital sooner.", "Stand close to them for Zombix.",
-     {"one every 6 minutes, 1 on you, hospital 20% shorter", "one every 4.5 minutes, up to 2, patches up the crew around you, hospital 35% shorter", "one every 3 minutes, up to 3, hospital half as long"}},
+     "Runs to crew who are down but not dead, and gets one try to put them back on their feet: more medics, more tries. Hands you Zombix when you stand close.", "They go to whoever is down near them. Stand close for Zombix.",
+     {"saves 35%, a Zombix every 6 minutes, 1 on you, hospital 20% shorter", "saves 50%, a Zombix every 4.5 minutes, up to 2, heals the crew around you, hospital 35% shorter", "saves 65%, a Zombix every 3 minutes, up to 3, hospital half as long"}},
     {"corner", "Corner dealer", "corner dealer", "Dealer", node::CornerDealer, 500,
      "Sells you pistols, revolvers and SMGs, and ammo for anything.", "Turn to them and press the menu key to see what they sell.",
      {"pistols", "revolvers and a first SMG", "fast SMGs"}},
@@ -188,8 +192,9 @@ struct MedicInfo {
     int carry, wait;  // Zombix you can have before they stop handing it out; seconds until the next
     float crew;       // what the crew around you gets back with it, of their health
     float hospital;   // time there, times this
+    float chance, health;  // to get somebody who is down back up, and what they have left then
 };
-const MedicInfo kMedic[3] = {{1, 360, 0.f, 0.8f}, {2, 270, 0.3f, 0.65f}, {3, 180, 0.5f, 0.5f}};
+const MedicInfo kMedic[3] = {{1, 360, 0.f, 0.8f, 0.35f, 0.3f}, {2, 270, 0.3f, 0.65f, 0.5f, 0.45f}, {3, 180, 0.5f, 0.5f, 0.65f, 0.6f}};
 struct MechanicInfo {
     int work, wait;
 };
@@ -326,6 +331,7 @@ struct District {
     bool hero = false;        // its local legend joined you once
     bool landmark = false;    // yours stands there
     uint64_t ruleAt = 0;      // when you can change the rule again
+    bool starter = false;     // where you learn the game (Key Lento): the two strongest gangs keep out
 };
 std::vector<District> g_districts;
 float g_perkPower[perk::Count] = {};
@@ -357,7 +363,7 @@ const Racket kRackets[racket::Count] = {
     {"bingo", "Gambling den", true, node::None, 500, 0.f, 0.008f, "", 0.f,
      "Machines and tables with a will of their own. Pays out every 10 minutes: anything from nothing to double. The house always wins, some nights more than others."},
     {"dock", "Smuggler's dock", true, node::None, 800, 0.f, 0.016f, "", 0.f,
-     "Only by the water. Every 12 minutes a boat is in: what it brings waits here until you come and get it, and it's worth a quarter more than other trade."},
+     "Only by the water. Every 12 minutes a boat is in: what it brings waits here for you or your runner, and it's worth a quarter more than other trade."},
     {"grow", "Grow house", true, node::DirtyWork, 700, 0.f, 0.02f, "", 0.f, "Tomatoes, officially. Steady money, not much noise."},
     {"lab", "Drug lab", true, node::Chemistry, 1800, 0.f, 0.04f, "", 0.f,
      "Very good money, a lot of heat, and a complete lab pays: every different kind of equipment adds 15% instead of 10%. When the district is hot (60 or more) it can "
@@ -396,6 +402,48 @@ struct RacketSlot {
     bool waiting = false;  // a boat at the dock
 };
 
+// ---- Roots: how long a turf has been yours (roots.h) --------------------------------------------------------------------
+struct RootStep {
+    float from;  // minutes
+    const char *name, *news;
+    float own, rackets;  // its own income and that of its rackets, times this
+    float cut;           // what its runner keeps
+    int defence, cred;   // in an attack you're not at; street cred, once
+};
+const RootStep kRoots[] = {
+    {0.f, "Fresh paint", "", 1.f, 1.f, 1.f, 0, 0},
+    {15.f, "Your corner", "It has its own runner now: every 5 minutes its money comes to you.", 1.2f, 1.01f, 0.20f, 0, 1},
+    {60.f, "Part of the street", "People warn each other for you: it holds better without you.", 1.4f, 1.03f, 0.15f, 10, 1},
+    {150.f, "Loyal block", "Nobody saw anything: a drive-by gets away with half as much.", 1.65f, 1.05f, 0.10f, 10, 2},
+    {300.f, "Old territory", "Everybody knows whose it is. Its runner hardly keeps a thing.", 1.95f, 1.07f, 0.05f, 20, 3},
+    {600.f, "Sacred ground", "They'd go to jail for you here. Every dollar of it is yours.", 2.3f, 1.10f, 0.f, 30, 5},
+};
+constexpr int kRootSteps = int(sizeof(kRoots) / sizeof(kRoots[0]));
+
+// ---- What a turf is (turfs.txt, from the places on it) -------------------------------------------------------------------
+namespace ttype {
+enum Id { Strip, Nightlife, Port, Yard, Motor, Front, Homes, Count };
+}
+struct TurfType {
+    const char *key, *name, *text;
+};
+const TurfType kTurfTypes[ttype::Count] = {
+    {"strip", "Shopping strip", "Shops that pay for protection, and corners where your product sells."},
+    {"nightlife", "Nightlife", "Bars, clubs and hotels. Your product sells here, and the house games pay."},
+    {"port", "Smuggler's port", "A marina or an airstrip: what comes in here, nobody sees."},
+    {"yard", "Yard", "Sheds and warehouses where nobody asks what you make."},
+    {"motor", "Motor row", "Garages that don't ask where a car comes from."},
+    {"front", "Front street", "Businesses that wash dirty money: the only place for a laundromat."},
+    {"homes", "Homes", "Quiet streets: little money, and rivals hardly bother."},
+};
+// ---- The trade (trade.h): what you make, sold on your own streets ---------------------------------------------------------
+constexpr float kRightBuilding = 0.1f;  // a racket set up by the building that suits it earns this much more (spots.h)
+constexpr float kStreetRoom = 3.f;      // $ a minute a business on a strip or in the nightlife can sell, times the district's value and roots
+constexpr float kStreetPrice = 0.5f;    // on top of what it makes, for what sells on your streets
+constexpr float kFencePrice = 0.3f;     // on top, for the rest, while a fence does business on a turf of yours
+constexpr float kStreetHeat = 0.002f;   // heat a minute for every $ a minute sold, in the district where it sells
+constexpr float kOpBonus = 0.5f;        // the racket of the game's own operation on a turf earns this much more there
+
 // ---- Security, stash and base pieces ------------------------------------------------------------------------------
 struct SecurityLevel {
     const char* name;
@@ -426,9 +474,9 @@ constexpr int kVaultCount = int(sizeof(kVaults) / sizeof(kVaults[0]));
 struct Box {  // metres around a model's origin, seen from above; z: its lowest point
     float x0, y0, x1, y1, z;
 };
-enum PieceGroup { Cover, Walls, Strongpoints, Comfort, kPieceGroups };
+enum PieceGroup { Cover, Walls, Strongpoints, Comfort, Facility, kPieceGroups };
 const char* const kPieceGroup[kPieceGroups] = {"To shoot from behind.", "Closes a street or a yard: they have to come round.", "Big, and hard to miss.",
-                                               "The turf earns 2% more for each hang-out piece, up to 5."};
+                                               "The turf earns 2% more for each hang-out piece, up to 5.", "Drive up to it: your car is as new, at once."};
 struct PieceInfo {
     const char *key, *name, *model;
     int cost;
@@ -469,8 +517,11 @@ const PieceInfo kPieces[] = {
     {"sound", "Sound tower", "prop_am_speaker_03a", 250, Comfort, 0, kFun, {-0.19f, -0.24f, 0.19f, 0.23f, 0.f}, false},
     {"jukebox", "Jukebox", "prop_am_jukebox_01a", 400, Comfort, 0, kFun, {-0.46f, -0.32f, 0.46f, 0.36f, 0.f}, false},
     {"pool", "Pool table", "prop_am_pool_table_01a", 500, Comfort, 0, kFun, {-0.83f, -1.45f, 0.83f, 1.45f, 0.f}, true},
+    // last: kBayPiece
+    {"bay", "Repair bay", "prop_am_engine_hoist_01a", 1500, Facility, 0, node::RepairBay, {-0.50f, -0.75f, 0.49f, 0.80f, 0.f}, false},
 };
 constexpr int kPieceCount = int(sizeof(kPieces) / sizeof(kPieces[0]));
+constexpr int kBayPiece = kPieceCount - 1;  // the repair bay: has a row of its own in the turf's menu, and takes no room from the base
 // The equipment of the money rackets, five tiers of it for each, by board node. Sizes: the prop list of IMZMapEditor (MIT).
 struct UnitInfo {
     racket::Id racket;
@@ -532,7 +583,7 @@ constexpr int kLandmarkPiece = 200;  // and from here on: the landmark of perk K
 
 // ---- Cars ------------------------------------------------------------------------------------------------------------------
 // What you can have brought round, or keep on a turf. All of them with four doors and a boot or a bed: the crew has to fit.
-// Model names: Kerosene's list (MIT).
+// Model names: Kerosene's list (MIT). Every one checked in the game's showroom (2026-12-19): six doors with bonnet and boot.
 enum CarGroup { Everyday, Trucks, HighEnd, Armoured, kCarGroups };
 const char* const kCarGroup[kCarGroups] = {"EVERYDAY", "WORK TRUCKS", "HIGH END", "ARMOURED"};
 const node::Id kCarNeed[kCarGroups] = {node::CrewRide, node::WorkTrucks, node::MuscleCar, node::ArmouredRide};
@@ -547,7 +598,7 @@ const CarInfo kCars[] = {
     {"montagnepu", "Montagne Pickup", Everyday, true, 140, 1300, "Small for a pickup, and easy to park."},
     {"bison", "Bison", Everyday, true, 150, 1400, "Honest work, honest engine."},
     {"reclaimer", "Reclaimer", Everyday, true, 180, 1700, "Slim, and good off the road."},
-    {"yosemite1500", "Yosemite 1500", Everyday, true, 200, 1900, "A big comfortable one."},
+    {"montagnexl", "Montagne XL", Everyday, false, 200, 1900, "A big comfortable one, with room for everybody."},  // was the Yosemite 1500: two doors in the game
     {"minivan", "Sojourn", Everyday, false, 120, 1000, "A family van. Nobody looks twice."},
     {"granger", "Granger", Everyday, false, 160, 1500, "The longest SUV there is."},
     {"baller2", "Baller", Everyday, false, 250, 2400, "Comfortable, and quicker than it looks."},
@@ -560,7 +611,8 @@ const CarInfo kCars[] = {
     {"landstalker2", "Landstalker XL", HighEnd, false, 350, 3600, "Soft seats and a lot of luggage."},
     {"astron", "Astron", HighEnd, false, 360, 3800, "Small for an SUV, and it corners like a car."},
     {"dubsta", "Dubsta", HighEnd, false, 420, 4600, "Square, solid and known all over town."},
-    {"toros", "Toros", HighEnd, false, 600, 7000, "The fastest way to bring three friends."},
+    {"toros", "Toros", HighEnd, false, 600, 7000, "An SUV that thinks it's a race car."},
+    {"jugular", "Jugular", HighEnd, false, 620, 7200, "A sports car with four doors. The fastest way to bring three friends."},
     {"jubilee", "Jubilee", HighEnd, false, 650, 7500, "For when you want them to know who it is."},
     {"granger3600lx", "Armoured Granger 3600LX", Armoured, false, 900, 9500, "Takes a beating, and nothing bursts its tyres."},
     {"baller8", "Armoured Baller ST-D", Armoured, false, 1000, 10500, "The same armour under a faster car."},
@@ -609,3 +661,65 @@ Box pieceBox(int kind) {
 bool pieceAcross(int kind) { return isPiece(kind) ? kPieces[kind].across : isUnit(kind) && kUnits[kind - kUnitPiece].across; }
 const char* pieceKey(int kind) { return isCar(kind) ? kCars[kind - kCarPiece].model : isUnit(kind) ? kUnits[kind - kUnitPiece].key : kind >= kLandmarkPiece ? kLandmarks[kind - kLandmarkPiece].key : kind >= kRacketPiece ? kRackets[kind - kRacketPiece].key : kPieces[kind].key; }
 const char* pieceName(int kind) { return isCar(kind) ? kCars[kind - kCarPiece].name : isUnit(kind) ? kUnits[kind - kUnitPiece].name : kind >= kLandmarkPiece ? kLandmarks[kind - kLandmarkPiece].name : kind >= kRacketPiece ? kRackets[kind - kRacketPiece].name : kPieces[kind].name; }
+
+// ---- Ranks in the crew ----------------------------------------------------------------------------------------------
+// Not how good somebody shoots (that's the tier) but what they are in your gang: earned in fights at your side, given by you, and
+// there are only so many seats. Who ranks makes the others better, runs turfs and leads jobs.
+struct CrewRank {
+    const char *name, *plural;
+    int seats;                 // 0: as many as you like
+    int wars, kills, loyalty;  // what it takes; loyalty: a step in kLoyalty
+    int cash;                  // the party that goes with it
+    float health;              // their own, on top
+    int aim;                   // what everyone else with you gets on top, from the highest rank that is along
+    int guard;                 // defence on top where they stand guard
+    float income;              // that turf earns this much more
+    const char *text, *says;
+};
+const CrewRank kCrewRanks[] = {
+    {"Member", "Members", 0, 0, 0, 0, 0, 0.f, 0, 0, 0.f, "", ""},
+    {"Point man", "Point men", 0, 2, 5, 1, 250, 0.05f, 0, 5, 0.f, "5% more health.", "First one in. Got it."},
+    {"Sergeant", "Sergeants", 4, 6, 20, 1, 1000, 0.08f, 3, 15, 0.f,
+     "Leads jobs from home. Along with you, the others aim better (+3). On guard, the turf holds better without you.", "Alright, you heard the boss. Line up!"},
+    {"Lieutenant", "Lieutenants", 3, 12, 45, 2, 3000, 0.12f, 5, 25, 0.10f,
+     "Leads bigger jobs, and the others aim even better (+5). A turf they guard earns 10% more.", "I won't let you down. Whose block are we taking?"},
+    {"Captain", "Captains", 2, 22, 90, 3, 8000, 0.16f, 7, 40, 0.15f,
+     "Post them on a turf and they run things around it: it earns 15% more, and every 5 minutes they bring you the stash of every turf you hold in that district.",
+     "Captain. My mother will cry. Let's get to work."},
+    {"Underboss", "Underbosses", 1, 40, 160, 4, 20000, 0.20f, 9, 60, 0.20f,
+     "Your right hand. You can take one more person along, wages are 10% lower, and a turf they guard earns 20% more.", "You and me, boss. The whole city."},
+};
+constexpr int kCrewRankCount = int(sizeof(kCrewRanks) / sizeof(kCrewRanks[0]));
+enum { RankMember, RankPoint, RankSergeant, RankLieutenant, RankCaptain, RankUnderboss };
+
+// What someone with a rank does while you do something else. Halfway they call you with a choice.
+struct Job {
+    const char* name;
+    int rank, minutes, cash, cred;
+    int chance;  // percent, before what the people who go are worth
+    const char *text, *call;
+};
+const Job kJobs[] = {
+    {"Collect some debts", RankSergeant, 5, 600, 3, 70, "Knock on a few doors. Small money, small risk.", "They say there's more behind the second door."},
+    {"Rob a delivery truck", RankLieutenant, 9, 1900, 8, 58, "A truck, a quiet road, and a driver who isn't paid enough.", "There's a second truck right behind it."},
+    {"The big score", RankCaptain, 14, 6000, 20, 45, "Weeks of planning. Everybody's favourite plan, and nobody's safest.", "The vault's open, and the alarm is ringing."},
+};
+constexpr int kJobCount = int(sizeof(kJobs) / sizeof(kJobs[0]));
+constexpr int kJobsAtOnce = 2, kJobHelpers = 2, kJobRest = 8 * 60;
+
+// ---- The gang's paint -------------------------------------------------------------------------------------------------
+struct PaintColour {
+    const char *key, *name;
+    int r, g, b;
+    bool free;
+};
+const PaintColour kPaints[] = {
+    {"none", "As they come", 0, 0, 0, true},          {"black", "Black", 12, 12, 14, true},
+    {"white", "White", 240, 240, 240, true},          {"pink", "Neon pink", 255, 46, 136, false},
+    {"turquoise", "Turquoise", 34, 229, 212, false},  {"orange", "Sunset orange", 255, 120, 40, false},
+    {"gold", "Gold", 212, 160, 40, false},            {"red", "Blood red", 150, 10, 16, false},
+    {"purple", "Royal purple", 92, 34, 150, false},   {"blue", "Midnight blue", 14, 28, 92, false},
+    {"green", "Swamp green", 26, 84, 46, false},      {"lime", "Lime", 150, 220, 40, false},
+    {"grey", "Gunmetal", 72, 76, 84, false},
+};
+constexpr int kPaintCount = int(sizeof(kPaints) / sizeof(kPaints[0]));

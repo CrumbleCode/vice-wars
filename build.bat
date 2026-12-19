@@ -8,6 +8,6 @@ cd /d "%~dp0"
 if not exist build mkdir build
 set SDK=third_party\vicehook-sdk
 cl /nologo /O2 /MT /std:c++17 /EHsc /W4 /WX /utf-8 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_CRT_SECURE_NO_WARNINGS /LD ^
-  /I%SDK%\inc /Fobuild\ /Fe:build\TurfWar.asi src\turfwar.cpp ^
-  /link %SDK%\lib\ViceHook.lib user32.lib || exit /b 1
+  /I%SDK%\inc /Ithird_party\vise /Fobuild\ /Fe:build\TurfWar.asi src\turfwar.cpp ^
+  /link %SDK%\lib\ViceHook.lib user32.lib gdi32.lib || exit /b 1
 echo OK: build\TurfWar.asi

@@ -17,6 +17,7 @@ uint32_t ownerColour(const std::string& owner);  // turfwar.cpp
 uint32_t powerColour(const Power& p) {  // readable on the dark boxes
     return p.held && p.tied == 1 ? (ownerColour(p.top) | 0xFFu) : 0xF5EFFFFF;
 }
+bool fighting() { return g_war.on || g_attack.phase == Attack::Live; }
 bool calm() { return !g_war.on && g_attack.phase != Attack::Live; }
 
 // ---- The people of the neighbourhood --------------------------------------------------------------------------------
@@ -102,7 +103,7 @@ bool readable(uint64_t p, size_t n) {
             return false;
     return true;
 }
-std::vector<Ped> passersBy(float radius) {
+std::vector<Ped> passersBy(float radius, bool all) {
     std::vector<Ped> out;
     const Ped m = me();
     alignas(16) uint64_t buf[8] = {};
@@ -117,7 +118,7 @@ std::vector<Ped> passersBy(float radius) {
         Ped p;
         p.a = q[5 + i * 2], p.b = q[6 + i * 2];
         if (!exists(p) || p == m || !vh::invoke<bool>(id::IS_ENTITY_A_PED, p) || isKilled(p)) continue;
-        if (ENTITY::IS_ENTITY_A_MISSION_ENTITY(p) || !PED::IS_PED_HUMAN(p)) continue;  // ours, the gangs', or somebody the story needs
+        if ((!all && ENTITY::IS_ENTITY_A_MISSION_ENTITY(p)) || !PED::IS_PED_HUMAN(p)) continue;  // ours, the gangs', or somebody the story needs
         if (PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) || dist2d(coords(p), at) > radius) continue;
         out.push_back(p);
     }
@@ -125,6 +126,7 @@ std::vector<Ped> passersBy(float radius) {
 }
 
 // One of them says something now and then. What, goes with what they think of you. They are left alone: only words.
+std::vector<Ped> passersBy(float radius) { return passersBy(radius, false); }
 void greetTick() {
     static uint64_t next = 0;
     static std::deque<Ped> had;  // everyone greets once

@@ -1,5 +1,160 @@
 # Changelog
 
+## 1.0.0 (2026-12-19)
+
+The big one: Vice Wars on VISE, with the gangs on the game's own map, people you talk to through the game's own prompts,
+turfs on the real places of the city, roots, hold-ups and hits. Played on LarpMoreBetter 0.7.0 (hotfix1 and hotfix2).
+
+- Hits: a gang with bad blood (standing under 40) now and then sends a car after you while you drive. It comes up from
+  behind and tries to run you off the road, with shooters at the windows; stop, or wreck it, and they get out to finish it
+  on foot. Two of them at the start, three from rank 2, four from rank 4, tougher and better shots as you go up. Take them
+  all down for cash and street cred (both grow with your rank and how many came); lose them (450 m away for 20 s) and
+  that's that. At least 25 minutes between two, 45 for the same gang; never during an attack or a war. A gang's page
+  says when they might. `[debug] test_attacks=1` has "Test: a hit" in the menu.
+- Key Lento is where you learn the game: the two strongest gangs, Sangre Azul and the Bellacqua Family, hold nothing
+  there. Their 12 turfs in Lento Town and Lower Lento go to Los Manglares, Gator Road MC and the Low Tide Boys, also in a
+  save that has them, with any they took there. They don't attack your turfs there, and send no hits there. The
+  districts say `starter` in `turfs.txt`; an older `turfs.txt` gets the four of Key Lento by their names.
+- Install: the README says how, by hand and with aVIary, now that Vice Wars wants VISE (0.9.0 or newer) besides ViceHook
+  (0.14 or newer).
+- A dealer in your crew sells you a weapon once: after that it's free from them whenever you want it, and only the ammo
+  costs. What you bought from whom is kept with your crew.
+- Your crew fights a hit: from your car's windows while they chase you, at your side once everybody is out.
+- Hold up a shop with a rival's lookouts close by and they see it: they open fire, and the war for that turf starts.
+- Somebody you talk to stops and turns to you while you talk, then goes back to what they were doing. While the list of
+  choices is open, Space, Enter and the other keys it is worked with no longer make you jump, get in a car or shoot.
+- Back from hospital in the middle of a fight: 20 seconds at your side first, taking on only who comes near you (alone
+  at the defenders they were shot down again and again).
+- On a turf's page, rows that only explain something are a shade dimmer, and the line at the bottom says so; the rows
+  that were grey now explain themselves too.
+- Fixed: somebody the medic saved stayed on the ground in larp 0.7.0-hotfix2 (the game said they stood, and after a while
+  counted them as dead). Whether somebody lies is now also seen from where their head is; they are put on their feet, and
+  one the medic saved who still lies in a fight is put on their feet every 8 seconds (only them: in cover the others
+  crouch with the head as low).
+- Fixed: the gang badges were missing on the big map (not on the minimap) in larp 0.7.0-hotfix2, where VISE can add rows
+  to the map's list: a badge under one of our rows wasn't drawn. The badges stand on their own again; the "Vice Wars"
+  rows with the counts stay.
+- The menu key is **Delete** now, and it can be chosen in the menu: SETTINGS, Menu key, then press the key you want. F11
+  was Kerosene's noclip too, and F12 its first person. An older `TurfWar.ini` keeps its key; with Kerosene running, Vice
+  Wars says so at the start if that key is one of Kerosene's. Any key will do but Enter, Backspace, the arrows (the menu
+  needs them) and Ctrl; one that something else uses too is taken, with a word about who. Ctrl with the menu key no
+  longer opens the menu (Ctrl+F12 is LarpMoreBetter's bug report).
+- Holding up the game's own shops (a 24/7, a gas station) counts in the turf war. Rob one on a rival's turf: that turf
+  has two defenders fewer and no lookouts for 15 minutes, you get street cred by its stars, and they think less of you.
+  Rivals do it to you too, about once an hour, at a business on one of your turfs while you're elsewhere: that turf loses
+  half an hour of roots and earns a quarter less for 20 minutes (the turf page says so), unless somebody of yours guards
+  it there. A hold-up is seen when the game says one of its robbery sites is within 30 m and your cash goes up while
+  you're armed or wanted (not tried in the game yet).
+- The gang's cars are checked in the game's own showroom: all 203 cars of the game, with what the game says about their
+  doors. Every car Vice Wars offers has four doors and a bonnet and boot, except the Yosemite 1500, which turned out to
+  have two: the Montagne XL takes its place. `[debug] car_show=2` plays the whole showroom by itself.
+- `[debug] shop_probe=1` says more about the shops of the game you can rob: which are loaded near you, what the game
+  keeps about the nearest, which of its flags are set, who works there, your cash and your stars.
+- `[debug] go_to` waits 20 seconds after loading, so the story can't put you back home right after it.
+- Roots: a turf you hold on to grows on you by itself, in six steps from Fresh paint to Sacred ground. It earns more and more (up to 2.3 times from
+  the street, 10% more from its rackets), holds better without you, and brings street cred once for each step. After a quarter of an
+  hour it has a runner: every 5 minutes its money comes to you, and what the runner keeps goes from a fifth to nothing. Lose a turf and half of its roots is left.
+- A new map: 187 turfs in 32 districts, every one laid on the shops, bars, warehouses, garages and marinas that really stand there.
+  Key Lento is now four districts (Upper Lento, Lento Sound, Lento Town and Lower Lento), with Grassrivers in the swamp to the north.
+  Weak turfs elsewhere moved to real places, and some were added. Your `turfs.txt` gets the new map (the old one stays as
+  `turfs.txt.0.7.bak`; turfs you added yourself are kept), and turfs with a new name start with their first owner.
+- Every turf has a type from what stands there: shopping strip, nightlife, smuggler's port, yard, motor row, front street or homes.
+  The turf page says what is there, and only the rackets that fit its buildings can open: a lab in a yard or a trailer park, a chop
+  shop by the garages, a laundromat only on a front street (a dry cleaner, a car wash or a bank).
+- Protection: every business on a turf pays, so a busy strip earns three times a street of homes.
+- Stars: every turf has a potential of 1 to 5. Rivals go for the best ones more often, and a four- or five-star turf is held by one or
+  two more men. Homes are attacked half as often, a turf next to a police station 40% less, but its rackets make more heat.
+- The game's own world counts: on seven turfs a fence of the game does business, and with one of them yours, what your streets can't
+  sell goes for 30% more. On five turfs a criminal operation of the game was going, and its racket earns half again as much there.
+- The trade: what your grow houses, labs, presses and docks make sells on your own strips and in your nightlife for 50% more. Every
+  business there sells $3 a minute of it, more in a district worth more and the longer the turf is yours. The rest goes wholesale.
+  On the unlock board under Money: Corner boys (streets sell half as much again) and Wholesale contacts (the rest for 25% more, 50%
+  through a fence). A page of its own in the menu: make, sell, wash.
+- The real buildings count in the world too:
+  - The businesses that pay you get a small icon on the map while you're near them, and a fence of the game a bigger one.
+  - Your guards and the turf's own men hang around at the doors of its businesses.
+  - When the money comes in (every 5 minutes), a runner walks the round of the businesses of a turf near you. Only to see.
+  - A racket set up by the building that suits it earns 10% more: a lab or grow house by a warehouse or trailer park, a chop
+    shop by a garage, a gambling den by a bar, a laundromat by a dry cleaner. While you put one down, that building is marked
+    on the map and over it, and the plate says when you stand right.
+- Talk to the people at the businesses of a turf, through the game's own prompts: face somebody who works at a shop (the
+  barber, the clerk) or stands by one, and your questions come up beside the game's own prompts, in your words. Their answer
+  is on the game's subtitle line. Where the game gives only one prompt of ours per person (larp 0.7.0-hotfix1), the
+  questions take turns: the next one comes up after each answer. Where the game's prompts can't take words of ours, one
+  prompt of the game's opens the questions in a list like the game's own.
+  - Works in larp 0.7.0-hotfix1, where another mod's hook sits on the game's text functions: Vice Wars looks past it. It
+    also searches the game's code where the runner keeps it (ViceHook's `getGameImage`), not in the runner itself.
+  - Where there is more to say than fits beside the game's prompts, one prompt ("Talk business", "Orders", "Have a word")
+    opens the game's own list of choices, in your words.
+  - On your own turf, the people at a business also say what they need (a leaking roof, a broken window): fix it and the
+    whole turf earns 10% more for an hour. Somebody at a building that suits a racket of yours there (a warehouse for a
+    lab, a garage for a chop shop) can work for it: that racket earns as if it stood right by the building. Kept in
+    `shops.txt`.
+  - A fence on your turf tells you how the trade goes, and now and then keeps things quiet: 10 less heat in the district.
+- Talk to more people the same way, through the game's prompt and its list:
+  - Your crew ("Orders"): how they are holding up, guard this turf, go home, and their next rank once they earned it.
+    Your guards: come with me, or go home. The game doesn't focus on your own people, so whoever stands right in front of
+    you counts.
+  - A rival's people on their street ("Have a word"): who their boss is; "get off this street" (if they back down, they
+    walk, the turf has two defenders fewer for ten minutes and no lookouts, +5 street cred; if not, it's war); or "we're
+    taking this street", which starts the war.
+  - A cop in a district where you hold something: make this go away (a quarter cheaper than greasing palms from the menu,
+    35 less heat), or ask what they know about you there.
+  - Somebody from the neighbourhood with a favour: "What do you need?" and the answers in the game's list. The menu still
+    works for all of it.
+  - On your own turf they say how business is (what the street brings in, what waits for your runner) and what they have seen:
+    an attack being set up nearby, or where the nearest rival hangs out.
+  - On a rival's turf they say who protects them and how many would turn out for it, and you can offer your protection. Maybe
+    they take it (more likely with your tag on the wall or more of the district yours), maybe they say no for ten minutes.
+  - Every business that is with you means one defender fewer when you take the turf, at most half of them. They get an icon
+    on the map, and the turf page says how many. When the turf changes hands, it's over. Kept in `shops.txt`.
+- With VISE running, the game's map in our own colours:
+  - Every gang has a colour of its own, and a round badge with its tag in the middle of each of its turfs (yours in the
+    colour you picked). A turf worth four or five stars has a bigger badge, a turf under attack a red one with "!".
+  - The game draws circles in only a few colours of its own (in larp 0.7.0-hotfix1: turquoise, grey, blue, light blue and
+    pink), so every gang gets one of those that no other owner has, and its badges the same colour: circle and badge say
+    the same. Two gangs share pink; their badges are pink and raspberry. A gang with a colour of its own in `gangs.txt`
+    keeps it. The turf map in the menu uses the same colours.
+  - The badges are big enough to read on the whole map, a four-letter tag in a narrower letter.
+  - Where VISE has them for this game build: hovering a turf says its name, whose it is and its stars, and the map's filter
+    list on the left gets a row "Vice Wars" with a group for every gang and how many turfs it holds. VISE 0.8.0 in larp
+    0.7.0-hotfix1 has neither (`text` and `map rows` unavailable in `vise.log`).
+  - Where it doesn't: hovering a badge says whose turf it is and how many turfs they hold ("Low Tide Boys - 29 turfs"). For
+    that Vice Wars lends one of the game's text labels per gang, only from the moment you open the map (M, Esc or P) until
+    a moment after it closes, so the game's own prompts never show those words.
+  - Without VISE the map is as it was.
+- For finding out more: `shop_probe=1` under `[debug]` writes what the game says about its shops that can be robbed near you
+  in the log. It only reads. For testing, `go_to=<turf>` puts you by that turf's first business once the game is loaded.
+- Turfs you already hold start with an hour of roots.
+- Your gang, a page of its own in the menu. Type its name there (Tab gives you an idea), and its tag of one to four letters.
+- Gang cars: up to three cars you always use. The first is one press away in the main menu, is on top of the list of rides, and brings
+  your backup; the second drives the second backup car.
+- Make a gang car yours: pay street cred once (30 for a small pickup, 125 for a Jugular, 220 for the best armoured one) and it comes for free
+  every time you call it. Wreck it and the next one takes 6 minutes.
+- Kicking somebody out of the gang asks twice.
+- Paint: your gang's cars come in your colour, out of twelve. Win a war with one of them close by for 10% more street cred.
+- Tags: spray yours on a wall in any turf. On a rival's it brings street cred and 15% fewer people stand up for it, until they paint over
+  it after half an hour; somebody may see you do it. On your own turf it stays and the turf earns 5% more. A whole district under your
+  tag pays once.
+- Repair bay: a new thing to put on a turf, next to whatever else is there. Drive up to it and your car is as new, at once. It also
+  resprays the car you're in. On the unlock board under Cars.
+- Ranks in your crew: Point man, Sergeant, Lieutenant, Captain and Underboss. Earned with fights, kills and loyalty, given by you, and
+  with a limited number of seats. A leader makes the others aim better, guards better, and makes a turf earn more; a captain collects the
+  stashes of a district; an underboss lets you take one more along.
+- Jobs: a Sergeant or higher leads people you have at home on a job. Halfway they call you: go for it, or get out.
+- Give the people in your crew another name.
+- A new car under High end: the Jugular, a four-door sports car.
+- For picking cars: `car_show=1` under `[debug]` in `TurfWar.ini` adds a showroom to the menu, with every car of the game.
+- Wages are easier to live with: when your pocket is empty they come out of your stashes, and they wait while a fight is on. Nobody leaves your gang over money any more: after five
+  minutes without pay somebody goes home, and you can call them back. They also keep the step of loyalty they reached.
+- Fighting off an attack counts as a fight for everybody who was there.
+- A medic saves lives: crew who go down but aren't dead stay where they fell for 25 seconds, with their name and the time over them.
+  A medic of yours within 45 m runs over, kneels for 4 seconds and gets one try: 35%, 50% or 65%, by skill, and they get up with part
+  of their health. Every medic gets a try, so more of them is more chance. Once per person in a fight. Who is dead, sits in a car or
+  has no medic near goes to hospital as before.
+- The log says of everyone who goes down whether the game left them alive.
+- Fixed: in some cars one of your crew was put on the hood (seen in a Toros). Not seen in the game yet.
+
 ## 0.7.0 (2026-12-15)
 
 Played once in the game: a car brought round, the crew in it and in the bed of a pickup off the street, and the medic. Not seen in the

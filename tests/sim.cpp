@@ -30,6 +30,8 @@ struct Ent {
     int seat = -2;
     uint64_t leaveAt = 0;  // getting out takes a moment, and another order meanwhile calls it off
     std::set<uint64_t> hitBy;
+    uint64_t walkTo = 0;  // told to go to somebody
+    int revived = 0;
     float engine = 1000.f, body = 1000.f;  // of a car
     uint64_t model = 0;
 };
@@ -38,10 +40,12 @@ static uint64_t g_nextEnt = 100;
 static const uint64_t kMe = 1;
 static std::map<int, Vector3> B;  // blips
 static int g_nextBlip = 1, g_maxBlips = 100000, g_stars = 0, g_maxStars = 5;
+static int g_armed = 0;
 static bool g_god = true, g_roads = true;
 static float g_playerDps = 0;
 static int g_refuseModels = 0;  // percent
 static bool g_noBones = false;  // where a head is can't be had
+static bool g_kneels = true;    // the game takes the kneeling
 static int g_carRoom = 3;       // seats besides the driver's in every new car
 static bool g_loading = false;  // a save is being loaded
 static int g_busyOrders = 0;    // calls into the world meanwhile
@@ -66,6 +70,13 @@ static bool g_noRoom = false;
 static uint64_t g_id, g_arg[40], g_ret[16];
 static int g_n;
 static std::map<uint64_t, int> g_unknown;
+static int g_talkIds = 0, g_listRows = 0, g_listOpen = 0, g_listClosed = 0;  // the game's prompt on a person and its list
+static bool g_talkDone = false;  // every prompt pressed
+static int g_talkPressed = 0;     // just this one
+static std::map<uint64_t, uint32_t> g_relGroup;  // who is in which relationship group (none: 0)
+static bool g_talkOnePer = false;  // as larp 0.7.0-hotfix1: a second prompt on the person comes back with the first one's id
+static std::set<int> g_talkLive;
+static uint32_t g_ctrl = 0;  // a control pressed once
 static float F(int i) { float f; memcpy(&f, &g_arg[i], 4); return f; }
 static int I(int i) { return int(g_arg[i]); }
 static Vector3 V(int i) { Vector3 v; memcpy(&v, &g_arg[i], 16); return v; }
@@ -92,10 +103,10 @@ uint64_t* nativeCall() {
         case id::GET_ENTITY_COORDS: if (e) { Vector3 p = e->car && ent(e->car) ? ent(e->car)->pos : e->pos; rv(p); } break;  // in a car you are where the car is, as in the game
         case 0x41A551CEC0BD72F7ull: g_ret[0] = g_noBones ? uint64_t(uint32_t(-1)) : 7; break;  // a ped's head
         case 0xCB97E35A7D305AF1ull:
-            if (e) {  // two in front, two behind them, the rest on the roof or in the bed
+            if (e) {  // two in front, two behind them, the rest on the roof or in the bed, 5 on the hood
                 const bool in = e->car && ent(e->car);
                 Vector3 p = in ? ent(e->car)->pos : e->pos, o = vec(0, 0, 0.6f);
-                if (in) o = e->seat >= 3 ? vec(0, -2.f, 1.4f) : vec(e->seat == 0 || e->seat == 2 ? 0.4f : -0.4f, e->seat > 0 ? -0.6f : 0.3f, 0.6f);
+                if (in) o = e->seat == 5 ? vec(0.1f, 1.5f, 0.85f) : e->seat >= 3 ? vec(0, -2.f, 1.4f) : vec(e->seat == 0 || e->seat == 2 ? 0.4f : -0.4f, e->seat > 0 ? -0.6f : 0.3f, 0.6f);
                 const float h = in ? ent(e->car)->h : 0.f;
                 p.x += o.x * std::cos(h) - o.y * std::sin(h), p.y += o.x * std::sin(h) + o.y * std::cos(h), p.z += o.z;
                 rv(p);
@@ -122,6 +133,7 @@ uint64_t* nativeCall() {
         case id::GET_MAX_WANTED_LEVEL: g_ret[0] = uint64_t(g_maxStars); break;
         case id::SET_MAX_WANTED_LEVEL: g_maxStars = I(0); break;
         case 0xF6740262543ACD06ull: g_ret[0] = uint64_t(g_stars); break;
+        case 0xF5C1568E3496F097ull: g_ret[0] = g_armed; break;  // IS_PED_ARMED
         case 0x6D738559B1B46693ull: g_stars = 0; break;
         case 0x88C97E5E37D82C5Full: g_stars = I(2); break;
         case id::BLIP_ADD_FOR_RADIUS: case id::BLIP_ADD_FOR_COORDS:
@@ -131,7 +143,9 @@ uint64_t* nativeCall() {
         case id::REMOVE_BLIP: B.erase(int(*reinterpret_cast<uint64_t*>(g_arg[0]))); break;
         case 0x684259FCDFE3CE68ull: if (B.count(I(0))) rv(B[I(0)]); break;
         case id::BLIP_SET_ATTACHED: g_ret[0] = 0; break;
-        case 0xE9500D321E10C3EDull: if (e) e->target = 0; break;                                   // CLEAR_PED_TASKS
+        case 0x773266317275327Cull: if (e) ++e->revived; break;
+        case 0x7F07AEBCA854B5CFull: g_ret[0] = g_kneels; break;
+        case 0xE9500D321E10C3EDull: if (e) e->target = 0, e->walkTo = 0; break;                                   // CLEAR_PED_TASKS
         case 0x3D4E6E6637D30DF7ull: g_ret[0] = (g_simTime / 120000) % 24; break;                   // clock
         case 0x34DBCCABDC3002B3ull: {                                                              // road node: a grid of streets
             if (!g_roads) break;
@@ -164,7 +178,8 @@ uint64_t* nativeCall() {
             break;
         }
         case 0x566D8862467FF9E2ull: g_ret[0] = e && e->kind == KPed; break;
-        case 0x9D26A0FB82422FB7ull: g_ret[0] = 99; break;
+        case 0x9D26A0FB82422FB7ull: g_ret[0] = g_arg[0] == kMe ? 99 : g_relGroup.count(g_arg[0]) ? g_relGroup[g_arg[0]] : 0; break;  // you and your own: 99
+        case 0x7D62226D37F58B53ull: g_relGroup[g_arg[0]] = uint32_t(g_arg[2]); break;
         case 0x4B18598A0E9D1ECCull: re(55); break;
         case 0x3374F13934AF2850ull: *reinterpret_cast<float*>(g_arg[2]) = 0.5f, *reinterpret_cast<float*>(g_arg[3]) = 0.5f; g_ret[0] = 1; break;
         case 0x6EAD60F401AD0CBBull: rfv(45.f); break;
@@ -175,7 +190,7 @@ uint64_t* nativeCall() {
         case 0xF09D8C864792D64Eull: g_ret[0] = e && e->hp > 0; break;
         case 0x53E25C7ADC65CCAEull: if (e) e->pos = V(2); break;
         case 0xBA3B9AE430D463F9ull: if (e) e->h = F(2); break;
-        case 0x14F2E77D95F8EDBAull: if (e && ent(g_arg[2])) e->goal = ent(g_arg[2])->pos, e->speed = 4.f, e->target = 0; break;
+        case 0x14F2E77D95F8EDBAull: if (e && ent(g_arg[2])) e->goal = ent(g_arg[2])->pos, e->speed = 4.f, e->target = 0, e->walkTo = g_arg[2]; break;
         case 0x9A6288581D5D55D0ull: if (Ent* c = ent(g_arg[2])) c->goal = V(4), c->speed = F(6); break;
         case 0x62CC82FFB7FEBD6Aull: if (Ent* c = ent(g_arg[2])) c->goal = vec(1e6f, 1e6f, 10.f), c->speed = 25.f; break;
         case 0xD88C5E8ED0750F17ull: if (e) e->target = g_arg[2]; break;
@@ -195,6 +210,20 @@ uint64_t* nativeCall() {
         case 0xCD94608B80152C74ull: g_ret[0] = uint32_t(g_arg[2]); break;
         case 0xAA86B93EC62DDFCEull: g_ret[0] = uint64_t(g_ammo[uint32_t(g_arg[2])]); break;
         case 0xEE189281A02E1E0Full: g_ammo[uint32_t(g_arg[2])] = I(3); break;
+        case shop::REG_INTERACTION:
+            if (g_talkOnePer && !g_talkLive.empty()) g_ret[0] = uint64_t(*g_talkLive.begin());
+            else g_ret[0] = uint64_t(++g_talkIds), g_talkLive.insert(g_talkIds);
+            break;
+        case shop::INTERACTION_DONE: g_ret[0] = g_talkDone || (g_talkPressed && int(g_arg[0]) == g_talkPressed); break;
+        case shop::INTERACTION_VALID: g_ret[0] = 1; break;
+        case shop::UNREG_INTERACTION: g_talkLive.erase(int(g_arg[0])); break;
+        case shop::GRANT_INTERACTION: case shop::TARGET_ENTITY: case shop::LIST_HIGHLIGHT: break;
+        case shop::LIST_CLEAR: g_listRows = 0; break;
+        case shop::LIST_INSERT: ++g_listRows; break;
+        case shop::LIST_OPEN: ++g_listOpen; break;
+        case shop::LIST_CLOSE: ++g_listClosed; break;
+        case shop::LOC_TEXT: g_ret[0] = g_arg[1]; break;
+        case shop::CONTROL_JUST: g_ret[0] = g_ctrl && uint32_t(g_arg[1]) == g_ctrl; if (g_ret[0]) g_ctrl = 0; break;
         default: ++g_unknown[g_id];
     }
     return g_ret;
@@ -251,6 +280,12 @@ static void worldStep() {
             const float d = dist2d(e.pos, e.goal), s = std::min(d, e.speed * dt);
             if (d > 1.f) e.pos.x += (e.goal.x - e.pos.x) / d * s, e.pos.y += (e.goal.y - e.pos.y) / d * s;
             else e.speed = 0;
+        }
+        if (e.kind == KPed && w.first != kMe && e.walkTo && !e.target && !e.car) {
+            if (Ent* to = ent(e.walkTo)) {
+                const float d = dist2d(e.pos, to->pos);
+                if (d > 1.2f) e.pos.x += (to->pos.x - e.pos.x) / d * 4.f * dt, e.pos.y += (to->pos.y - e.pos.y) / d * 4.f * dt;
+            }
         }
         if (e.kind != KPed || w.first == kMe || !e.target) continue;
         Ent* t = ent(e.target);
@@ -377,7 +412,7 @@ int main(int argc, char** argv) {
     ME().pos = vec(-2320.f, -5520.f, 10.f), ME().kind = KPed;
     g_dir = widen(argv[1]), g_dataDir = g_dir + L"\\TurfWar";
     g_log = _wfopen((g_dir + L"\\TurfWar.log").c_str(), L"w");
-    selfTest(), loadConfig(), loadGangs(), loadTurfs(), loadEconomy(), loadBank(), loadBuilds(), updateDistricts(false);
+    selfTest(), loadConfig(), loadGangs(), loadTurfs(), loadEconomy(), loadBank(), loadBuilds(), loadRoots(), updateDistricts(false);
     g_sched = ConvertThreadToFiber(nullptr);
     g_fib[0] = CreateFiberEx(1 << 20, 4 << 20, FIBER_FLAG_FLOAT_SWITCH, fib, reinterpret_cast<LPVOID>(&mainFiber));
     g_fib[1] = CreateFiberEx(1 << 20, 4 << 20, FIBER_FLAG_FLOAT_SWITCH, fib, reinterpret_cast<LPVOID>(&workerFiber));

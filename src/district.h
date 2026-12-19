@@ -258,8 +258,22 @@ int racketSlots() { return has(node::SecondRacket) ? 2 : 1; }
 bool mine(const Turf& t) { return t.owner == kPlayerId; }
 float bossBonus() { return has(node::Kingpin) ? 0.5f : 0.25f; }
 
+// ---- The trade: what your grow houses, labs, presses and docks make sells on your own streets for more (roots.h works it
+// out every minute). What the streets can't take goes to wholesale: for nothing extra, or more through a fence.
+bool productRacket(int kind) { return kind == racket::GrowHouse || kind == racket::DrugLab || kind == racket::Press || kind == racket::Dock; }
+struct Trade {
+    float made = 0.f, room = 0.f, sold = 0.f;  // $ a minute, before the trade's own share
+    float share = 0.f;                         // of what is made, what sells on your streets
+    bool fence = false;                        // a fence does business on a turf of yours
+} g_trade;
+bool rightBuilding(const Turf& t, int kind);  // spots.h
+float wholesalePrice() { return has(node::Wholesale) ? (g_trade.fence ? 0.5f : 0.25f) : g_trade.fence ? kFencePrice : 0.f; }
+float tradeBonus() { return kStreetPrice * g_trade.share + wholesalePrice() * (1.f - g_trade.share); }
+bool fits(const Turf& t, int kind) { return !t.fits || (t.fits >> kind & 1u); }
+
 // $ a minute. AVERAGE: over a day, and with what is paid out now and then: the den and the dock have nothing in between.
-float racketRate(const Turf& t, const RacketSlot& s, bool average = false) {
+// TRADE: with what the trade adds to a grow house, lab, press or dock.
+float racketRate(const Turf& t, const RacketSlot& s, bool average = false, bool trade = true) {
     if (s.kind < 0 || (s.shut > 0 && !average)) return 0.f;
     const Racket& r = kRackets[s.kind];
     float v = r.money ? unitIncome(t, s.kind) : r.income;
@@ -279,11 +293,14 @@ float racketRate(const Turf& t, const RacketSlot& s, bool average = false) {
                     if (l.kind == racket::Laundromat) wash = std::max(wash, l.level);
         v *= 1.f + 0.08f * float(wash);
     }
+    if (s.kind == t.op) v *= 1.f + kOpBonus;  // the game's own operation was there: its customers stay
+    if (rightBuilding(t, s.kind)) v *= 1.f + kRightBuilding;  // set up in the building that suits it (spots.h)
+    if (trade && productRacket(s.kind)) v *= 1.f + tradeBonus();
     return v;
 }
-// What rivals see there: what its money rackets make on average.
+// What rivals see there: what its money rackets make on average, and half of what sells on its corners.
 float moneyLure(const Turf& t) {
-    float v = 0.f;
+    float v = t.streetLure;
     for (const RacketSlot& s : t.rackets)
         if (s.kind >= 0 && kRackets[s.kind].money) v += racketRate(t, s, true);
     return has(node::HiddenRooms) ? v * 0.5f : v;
@@ -299,16 +316,32 @@ int comfortPieces(const Turf& t) {
     for (const Piece& p : t.pieces) n += isPiece(p.kind) && kPieces[p.kind].group == Comfort;
     return std::min(n, kMaxComfort);
 }
+int rootStep(const Turf& t) {
+    int s = 0;
+    for (int i = 0; i < kRootSteps; ++i)
+        if (t.roots >= kRoots[i].from) s = i;
+    return s;
+}
+// $ a minute of product a turf of yours can sell: a strip or the nightlife, for every business there.
+float streetRoom(const Turf& t) {
+    if (!mine(t) || t.safe || (t.type != ttype::Strip && t.type != ttype::Nightlife)) return 0.f;
+    return kStreetRoom * float(t.shops) * turfValue(t) * g_eco.racketShare * kRoots[rootStep(t)].own * (has(node::CornerBoys) ? 1.5f : 1.f);
+}
+// Protection: every business there pays. An average turf has four; a street of homes pays 0.6 of that, a busy one up to 1.8.
+float shopShare(const Turf& t) { return 0.6f + 0.1f * float(std::clamp(t.shops, 0, 12)); }
 float turfRate(const Turf& t) {  // everything it brings in, $ a minute
     if (t.safe) return g_eco.turfIncome * g_eco.safeShare;
     const District* d = districtOf(t);
-    float v = g_eco.turfIncome * turfValue(t);
+    const RootStep& root = kRoots[rootStep(t)];
+    float v = g_eco.turfIncome * turfValue(t) * root.own * shopShare(t);
     if (d && d->boss) v *= 1.f + bossBonus() + (d->landmark ? 0.1f : 0.f);
     else if (d && d->need >= 3 && 2 * d->held >= d->need) v *= 1.1f;  // half of it: a foothold
     v *= 1.f + 0.15f * perkPower(perk::Nightlife) + 0.02f * float(comfortPieces(t));
-    for (const RacketSlot& s : t.rackets) v += racketRate(t, s);
-    v *= ruleOf(d).income;
+    for (const RacketSlot& s : t.rackets) v += racketRate(t, s) * root.rackets;
+    v *= ruleOf(d).income * (1.f + leaderIncome(t));
     if (d && d->heat >= 80.f) v *= 0.8f;  // people stay indoors
+    if (now() < t.goodwillUntil) v *= 1.1f;  // you helped one of its businesses out (shopkeep.h)
+    if (now() < t.robbedUntil) v *= 0.75f;   // a rival held one up (robbery.h)
     return v;
 }
 float stashRoom(const Turf& t) {
@@ -323,7 +356,7 @@ float totalRate() {
         if (mine(t)) v += turfRate(t);
     return v;
 }
-int turfDefence(const Turf& t) { return kSecurity[t.security].defence + coverDefence(t) + ruleOf(districtOf(t)).defence; }
+int turfDefence(const Turf& t) { return kSecurity[t.security].defence + coverDefence(t) + ruleOf(districtOf(t)).defence + kRoots[rootStep(t)].defence; }
 
 // ---- Once a minute: heat and what the rackets get up to -----------------------------------------------------------
 bool underAttack(int turf);
@@ -342,8 +375,9 @@ void districtMinute() {
                 if (--s.shut == 0) notifyf("%s in %s is open again.", r.name, t.name.c_str());
                 continue;
             }
-            if (t.district >= 0)
-                change[size_t(t.district)] += r.heat * (r.money ? float(unitsPlaced(t, s.kind)) : 1.f + 0.5f * float(s.level - 1)) * (r.heat > 0.f ? g_eco.heatShare : 1.f);
+            if (t.district >= 0)  // next to a police station it shows half again as much
+                change[size_t(t.district)] += r.heat * (r.money ? float(unitsPlaced(t, s.kind)) : 1.f + 0.5f * float(s.level - 1)) *
+                                              (r.heat > 0.f ? g_eco.heatShare * (t.hot ? 1.5f : 1.f) : 1.f);
             if (hit) continue;
             s.clock += 1.f;
             const District* d = districtOf(t);
@@ -355,7 +389,7 @@ void districtMinute() {
                 logf("gambling den in %s: %.0f", t.name.c_str(), pot);
             } else if (s.kind == racket::Dock && s.clock >= 12.f && !s.waiting && running) {
                 s.waiting = true;
-                notifyf("A boat is in at the dock in %s. Come and get what it brought.", t.name.c_str());
+                notifyf("A boat is in at the dock in %s. %s", t.name.c_str(), rootStep(t) > 0 || has(node::Bagman) ? "What it brought is on its way to you." : "Come and get what it brought.");
             } else if (s.kind == racket::Crypto && s.clock >= 10.f) {
                 s.clock = 0.f;
                 s.rate = frand(0.2f, 1.8f);

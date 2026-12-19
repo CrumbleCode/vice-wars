@@ -1,0 +1,2 @@
+0674cd579013902af0fc9668b1a75a1f4f7d2f48
+VISE v0.8.0 headers (sdk/include/vise.h, core/include/vise/game_ui.hpp), MIT, https://github.com/letilav0/VISE

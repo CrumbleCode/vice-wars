@@ -57,12 +57,19 @@ Item powerRow(int district) {  // who is in charge, in that gang's colour
     return it;
 }
 
+void bayRows(std::vector<Item>& items, size_t ti);  // gang_pages.h
+void tagRow(std::vector<Item>& items, int here);
+void rootRows(std::vector<Item>& items, const Turf& t);
+std::vector<Item> tradePage();
+void whatsThere(std::vector<Item>& items, const Turf& t);
 std::vector<Item> turfPageItems(size_t ti) {
     std::vector<Item> items;
     const Turf& t = g_turfs[ti];
     const District* d = districtOf(t);
     items.push_back(header(t.name + (d ? "  -  " + d->name : "")));
     items.push_back(info("Brings in", perMinute(turfRate(t))));
+    if (now() < t.robbedUntil)
+        items.push_back(info("Held up", "a quarter less for " + std::to_string((t.robbedUntil - now()) / 60000 + 1) + " more min"));
     items.push_back(info("Room in the stash", money(stashRoom(t))));
     if (d) {
         items.push_back(info("District", districtLine(*d)));
@@ -70,7 +77,9 @@ std::vector<Item> turfPageItems(size_t ti) {
         if (p.top != kPlayerId || p.tied > 1) items.push_back(powerRow(t.district));  // you: the row above says it
         items.push_back(info("Heat", std::string(heatName(d->heat)) + "  " + std::to_string(int(d->heat)) + "/100"));
     }
+    whatsThere(items, t);
 
+    rootRows(items, t);
     const int sort = turfSort(t);
     items.push_back(header((sort == 1 ? "MONEY RACKETS  " : sort == 2 ? "SERVICES  " : "RACKETS  ") + std::to_string(racketCount(t)) + "/" + std::to_string(racketSlots())));
     for (int i = 0; i < 2; ++i) {
@@ -100,7 +109,7 @@ std::vector<Item> turfPageItems(size_t ti) {
                                              [ti, i] { upgradeRacket(ti, i); }, "up: " + money(price)),
                                       levelNeed(s.kind, s.level + 1), price));
         } else {
-            items.push_back(owned(action(name, desc + " Nothing left to improve.", [] {}), "full"));
+            items.push_back(owned(action(name, desc + " Nothing left to improve.", readOnly), "full"));
         }
     }
     if (racketCount(t) < racketSlots())
@@ -110,7 +119,7 @@ std::vector<Item> turfPageItems(size_t ti) {
                                [] { g_page = PageRackets; }, "choose"));
     else if (!has(node::SecondRacket))
         items.push_back(info("Second racket", "on the unlock board"));
-    if (sort == 1) items.push_back(info("Rivals' interest", lureWord(moneyLure(t))));
+    if (sort == 1 || t.streetLure >= 5.f) items.push_back(info("Rivals' interest", lureWord(moneyLure(t))));
 
     items.push_back(header("SECURITY"));
     if (t.security + 1 < kSecurityCount) {
@@ -143,6 +152,9 @@ std::vector<Item> turfPageItems(size_t ti) {
     else
         items.push_back(nodeGated(action("Put a car here", "Buy a car that waits for you on this turf, and comes back to it when you lose it.", [] { g_page = PageTurfCar; }, "choose"),
                                   node::Garage, 0));
+
+    bayRows(items, ti);
+    tagRow(items, int(ti));
 
     items.push_back(header("BASE"));
     items.push_back(action("Build your base",
@@ -191,7 +203,7 @@ std::vector<Item> racketPageItems(size_t ti) {
         for (int k = 0; k < racket::Count; ++k) {
             const Racket& r = kRackets[k];
             if (r.money != gold || t.rackets[0].kind == k || t.rackets[1].kind == k) continue;
-            if (k == racket::Dock && !t.water) continue;
+            if ((k == racket::Dock && !t.water && !(t.fits >> k & 1u)) || !fits(t, k)) continue;  // only what its buildings are good for
             const int price = racketPrice(t, k, 1);
             std::string d = r.text;
             if (gold) {
@@ -204,6 +216,10 @@ std::vector<Item> racketPageItems(size_t ti) {
                 d += " Starts at " + perMinute(racketRate(t, first)) + ".";
                 d += r.heat >= 0.05f ? " Heat: some." : r.heat > 0.f ? " Heat: hardly any." : r.heat < 0.f ? " Takes heat away." : " No heat.";
             }
+            if (productRacket(k)) d += " What it makes sells for more on your own streets.";
+            if (k == t.op) d += " The old operation here: it earns half again as much.";
+            if (const Spot* s = suitedSpot(t, k, coords(me())))
+                d += std::string(" Set up by the ") + spotWords(suitsAs(*s, k)) + " it earns 10% more: it is marked while you put it down.";
             items.push_back(nodeGated(action(r.name, d,
                                              [ti, k] {
                                                  openRacket(ti, k);
@@ -543,7 +559,7 @@ std::vector<Item> districtPageItems() {
     items.push_back(header("TURFS"));
     for (const Turf& t : g_turfs)
         if (t.district == g_district)
-            items.push_back(info(t.name, mine(t) ? (t.safe ? "home" : "yours, " + perMinute(turfRate(t)))
+            items.push_back(info(t.name, mine(t) ? (t.safe ? "home" : perMinute(turfRate(t)) + "  " + kRoots[rootStep(t)].name)
                                                  : ownerName(t.owner) + "  " + distanceText(t.center)));
     items.push_back(backTo(PageDistricts));
     return items;
@@ -624,12 +640,18 @@ std::vector<Item> ridePageItems() {
     std::vector<Item> items;
     items.push_back(header("CALL A RIDE"));
     items.push_back(info("Cash", money(g_bank.cash)));
+    if (!g_gangCars.empty()) items.push_back(header("YOUR GANG'S CARS"));
+    for (int i : g_gangCars)
+        if (!g_smallCars.count(i))
+            items.push_back(nodeGated(action(kCars[i].name, carText(kCars[i]) + " Parked on the road nearest you. One every 3 minutes.", [i] { callRide(i); }, rideTag(i)),
+                                      kCarNeed[kCars[i].group], ridePrice(i)));
+    items.push_back(action("Choose your gang's cars", "Up to three you always use: they're on top here, and bring your backup.", [] { g_page = PageGangCars; }));
     for (int g = 0; g < kCarGroups; ++g) {
         items.push_back(header(kCarGroup[g]));
         for (int i = 0; i < kCarCount; ++i)
-            if (kCars[i].group == g && !g_smallCars.count(i))
+            if (kCars[i].group == g && !g_smallCars.count(i) && std::find(g_gangCars.begin(), g_gangCars.end(), i) == g_gangCars.end())
                 items.push_back(nodeGated(action(kCars[i].name, carText(kCars[i]) + " Parked on the road nearest you. One every 3 minutes.",
-                                                 [i] { callRide(i); }, money(ridePrice(i))),
+                                                 [i] { callRide(i); }, rideTag(i)),
                                           kCarNeed[g], ridePrice(i)));
     }
     items.push_back(backTo(PageMain));
@@ -657,7 +679,7 @@ std::vector<Item> colourPageItems() {
         });
         items.push_back(g_cfg.playerStyle == style ? owned(it, "yours") : nodeGated(it, node::Colours, 0));
     }
-    items.push_back(backTo(PageMain));
+    items.push_back(backTo(PageGang));
     return items;
 }
 
@@ -711,6 +733,12 @@ std::vector<Item> favourPageItems() {
     return items;
 }
 
+std::vector<Item> gangPage();  // gang_pages.h
+std::vector<Item> gangCarPage();
+std::vector<Item> paintPage();
+std::vector<Item> jobsPage();
+std::vector<Item> showPage();
+
 int parentPage(int page) {
     switch (page) {
         case PageMember: return PageRoster;
@@ -724,6 +752,9 @@ int parentPage(int page) {
         case PageDistrict: return PageDistricts;
         case PageRules: return PageDistrict;
         case PageTrade: return PageMember;
+        case PageGangCars:
+        case PagePaint:
+        case PageColours: return PageGang;
         default: return PageMain;
     }
 }
@@ -751,6 +782,12 @@ std::vector<Item> newPageItems(int here) {
         case PageTalk: return talkPageItems();
         case PageRides: return ridePageItems();
         case PageColours: return colourPageItems();
+        case PageGang: return gangPage();
+        case PageGangCars: return gangCarPage();
+        case PagePaint: return paintPage();
+        case PageJobs: return jobsPage();
+        case PageBusiness: return tradePage();
+        case PageShow: return showPage();
         default: return {};
     }
 }

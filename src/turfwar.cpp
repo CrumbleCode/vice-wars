@@ -6,7 +6,7 @@
 //   - Every turf is a circle on the map in its owner's colour (a blip style), with a dot at its centre.
 //   - Takeover: inside a rival turf, start a war from the menu. Defenders spawn in waves and fight you; clear them
 //     all and the turf is yours. Dying or staying out of the turf too long loses the war.
-//   - One key (F11 unless changed in TurfWar.ini) opens the menu: Up/Down, Enter, Backspace.
+//   - One key (Delete unless changed in the menu or TurfWar.ini) opens the menu: Up/Down, Enter, Backspace.
 //
 // Since 0.6.0 parts of it are in headers of their own, all included in this one file's namespace: data.h (the tables),
 // turfs_default.h (the map, written by tools/make_turfs.py), district.h, build.h, backup.h and pages.h.
@@ -32,10 +32,11 @@
 #include <vector>
 
 #include "natives.h"  // ViceHook SDK: main.h, types.h, nativecaller.h
+#include "vise/game_ui.hpp"  // VISE (MIT, letilav0): its game UI table, for the map (overlay.h)
 
 namespace {
 
-constexpr const char* kVersion = "0.7.0";
+constexpr const char* kVersion = "1.0.0";
 
 // ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
 namespace id {
@@ -421,8 +422,9 @@ int addPedBlip(const Ped& p, const char* style = "blip_style_heat_vehicle", cons
 }
 
 // ---- Config -------------------------------------------------------------------------------------------------------
+std::string tidy(const std::string& s, size_t most);  // typing.h
 struct Config {
-    int menuKey = VK_F11;
+    int menuKey = VK_DELETE;  // F11 before 0.8.0: Kerosene's noclip
     bool warNoPolice = true;
     bool testAttacks = false;  // [debug] test_attacks=1: the menu can start an attack on demand
     int policeAfter = 2;
@@ -433,6 +435,13 @@ struct Config {
     int warCooldown = 2;      // minutes before you can try a turf again after losing
     std::string playerGang = "Your Crew";
     std::string playerStyle = "blip_style_companion";
+    std::string tag;  // on walls; empty: the first letters of the name
+    std::string paintKey;
+    int paint = 0;    // kPaints: the colour of the gang's cars, from the key (loadTags)
+    bool carShow = false;  // [debug] car_show=1: every car of the game, to look at
+    bool carShowPlay = false;  // car_show=2: and they all play by themselves, 25 s after the game is loaded
+    bool shopProbe = false;  // [debug] shop_probe=1: the log says what the game tells about the shops you can rob near you (spots.h)
+    std::string goTo;        // [debug] go_to=<turf>: once loaded, you stand by that turf's first business that pays (for testing)
     std::string missionStyle = "blip_style_mission", missionIcon;  // who wants to ask you a favour, on the map
     std::vector<std::string> crewModels{"g_m_m_fap_00", "g_m_m_fap_01", "g_m_m_fap_02"};
     uint32_t crewWeapon = 0xA0F6D6A7;  // Scorpio Nipper .38
@@ -453,13 +462,16 @@ void loadConfig() {
     writeIfMissing(ini,
                    "; Vice Wars settings. Restart the game (or press ViceHook's reload key) after a change.\n"
                    "[keys]\n"
-                   "; Windows virtual-key code, decimal. 122 = F11. Avoid F5-F10 under VODKA and larp (their own keys)\n"
-                   "; and F4 (ViceMenu, VISE).\n"
-                   "menu=122\n"
+                   "; Windows virtual-key code, decimal. 46 = Delete. Avoid F5-F10 under VODKA and larp (their own keys),\n"
+                   "; F4 (ViceMenu, VISE) and F1, F3, F11, F12 with Kerosene. Or choose it in the menu: SETTINGS, Menu key.\n"
+                   "menu=46\n"
                    "[player]\n"
                    "; your gang's name and its colour on the map (a blip style, see gangs.txt)\n"
                    "name=Your Crew\n"
                    "style=blip_style_companion\n"
+                   "; your tag on walls (1 to 4 letters; empty: from the name) and the paint of your gang's cars; the menu sets them too\n"
+                   "tag=\n"
+                   "paint=none\n"
                    "[map]\n"
                    "; the icon of somebody who wants to ask you a favour: a blip style, and an icon (empty: the style's own;\n"
                    "; others: blip_objective, blip_npc_large, blip_npc_target)\n"
@@ -490,11 +502,19 @@ void loadConfig() {
     if (!fresh) {
         // TurfWar.ini from 0.0.1 had a toggle key on F10, which VODKA uses for its own menu: move to the new key.
         if (GetPrivateProfileIntW(L"keys", L"menu", 0, ini.c_str()) == 0)
-            WritePrivateProfileStringW(L"keys", L"menu", L"122", ini.c_str());
+            WritePrivateProfileStringW(L"keys", L"menu", L"46", ini.c_str());
     }
-    g_cfg.menuKey = int(GetPrivateProfileIntW(L"keys", L"menu", VK_F11, ini.c_str()));
+    g_cfg.menuKey = int(GetPrivateProfileIntW(L"keys", L"menu", VK_DELETE, ini.c_str()));
     g_cfg.playerGang = iniString(ini, L"player", L"name", "Your Crew");
     g_cfg.playerStyle = iniString(ini, L"player", L"style", "blip_style_companion");
+    g_cfg.playerGang = tidy(g_cfg.playerGang, 24);
+    if (g_cfg.playerGang.empty()) g_cfg.playerGang = "Your Crew";
+    g_cfg.tag = tidy(iniString(ini, L"player", L"tag", ""), 4);
+    g_cfg.paintKey = iniString(ini, L"player", L"paint", "none");
+    g_cfg.carShow = GetPrivateProfileIntW(L"debug", L"car_show", 0, ini.c_str()) != 0;
+    g_cfg.carShowPlay = GetPrivateProfileIntW(L"debug", L"car_show", 0, ini.c_str()) == 2;
+    g_cfg.shopProbe = GetPrivateProfileIntW(L"debug", L"shop_probe", 0, ini.c_str()) != 0;
+    g_cfg.goTo = iniString(ini, L"debug", L"go_to", "");
     g_cfg.missionStyle = iniString(ini, L"map", L"mission_style", "blip_style_mission");
     g_cfg.missionIcon = iniString(ini, L"map", L"mission_icon", "");
     g_cfg.warNoPolice = GetPrivateProfileIntW(L"war", L"no_police", 1, ini.c_str()) != 0;
@@ -608,6 +628,7 @@ const DefaultProfile kDefaultProfiles[] = {
 
 #include "data.h"
 #include "turfs_default.h"
+#include "spots_default.h"
 
 const std::string kPlayerId = "player";
 
@@ -633,16 +654,39 @@ struct Gang {
     std::vector<std::string> cars;  // what they do drive-bys in: four doors
 };
 
+// A business or building that really stands on a turf (spots_default.h): what it is, in the kinds of tools/profile_turfs.py
+// (the first is the main one), and where; its height is found when you're near. Paying: it pays for protection.
+struct Spot {
+    Vector3 pos;
+    std::string kinds;
+    bool paying = false;
+    bool won = false;           // on a rival's turf: took your protection (shopkeep.h)
+    uint64_t refusedUntil = 0;  // and when they said no, until when they'll keep saying it
+    bool hired = false;         // on yours: works for a racket of yours there, as if it stood right by it (shopkeep.h)
+    int askFor = 0;             // on yours: what they asked you for, until askUntil
+    uint64_t askUntil = 0, helpedUntil = 0;
+};
 struct Turf {
     std::string name;
     Vector3 center;
     float radius = 150.f;
     std::string firstOwner, owner;
     int areaBlip = 0, dotBlip = 0;
+    uint64_t robbedUntil = 0;   // a rival held up a business here: it earns less until then (robbery.h)
+    uint64_t goodwillUntil = 0;  // you helped a business here out: 10% more until then (shopkeep.h)
+    uint64_t scaredUntil = 0;    // you ran their people off: two defenders fewer, and no sentries, until then
     float stash = 0.f;  // income waiting to be collected (your turfs)
     bool safe = false;  // the game allows no violence there: never attacked, no guards, earns less, can't be built out
     bool water = false;  // by the water: room for a smuggler's dock
     int district = -1;
+    // what stands there (turfs.txt, from the real places on it): its sort, businesses that pay, the rackets that fit (a bit
+    // for each; 0: all of them, for a turf you added yourself), a fence of the game, a police station near, the game's own
+    // criminal operation (its racket), its potential (1-5, 0: not known) and what is there, in words
+    int type = ttype::Strip, shops = 4, op = -1, stars = 0;
+    unsigned fits = 0;
+    bool fence = false, hot = false;
+    std::string about;
+    std::vector<Spot> spots;  // its real businesses and buildings (spots.h)
     bool placed = false;  // its district is in turfs.txt (else: that of the nearest one that is)
     // built there (builds.txt)
     RacketSlot rackets[2];
@@ -650,6 +694,14 @@ struct Turf {
     int security = 0, vault = 0;
     std::vector<Piece> pieces;
     TurfCar car;
+    // gang.h: your tag on a wall there, and how long until they paint over it (0: it stays)
+    // roots.h: minutes it has been yours, the highest step its street cred was paid for, and what it did for you
+    float roots = 0.f, streetLure = 0.f;  // streetLure: $ a minute of your product that sells there
+    int rootPeak = 0, defended = 0;
+    double earned = 0;
+    bool tagged = false;
+    Vector3 tagAt{};
+    float tagLeft = 0.f;
 };
 
 std::vector<Gang> g_gangs;
@@ -795,7 +847,9 @@ const Renamed kRenamed[] = {{"Little Cuba", "Calle Grande"}, {"Salton", "Station
                             {"Rockridge", "Juice Corner"},   {"La Perle", "Market Street"},     {"Southside", "Southside Yard"},
                             {"Crosstown", "Shunter Street"}, {"Stockyard", "The Yards"},        {"Downtown", "Courthouse Square"},
                             {"Bayside", "Bayfront"},         {"Decor District", "Gallery Row"}, {"Tequesta", "Riverwalk"},
-                            {"Peacock Bay", "Salon Row"}};
+                            {"Peacock Bay", "Salon Row"},
+                            // 0.8: Key Lento turfs that became a real place next door
+                            {"Marina", "Boat Works"},        {"Anchor Corner", "Rusty Anchor"}, {"Strip Mall", "One Stop"}};
 std::string newName(const std::string& name) {
     for (const Renamed& n : kRenamed)
         if (name == n.from) return n.to;
@@ -827,7 +881,24 @@ void updateTurfsFile(const std::wstring& path) {
     char buf[4096];
     for (size_t n; (n = fread(buf, 1, sizeof(buf), f)) > 0;) text.append(buf, n);
     fclose(f);
-    if (text.find("format 6") != std::string::npos) return;
+    if (text.find("format 7") != std::string::npos) return;
+    if (text.find("format 6") != std::string::npos) {  // 0.6-0.7: the map of 0.8 in its place, with the turfs you added yourself
+        std::string own;
+        bool below = false;
+        int n = 0;
+        for (const std::string& l : readLines(path)) {
+            if (l[0] == '[') below = l.rfind("[nearest", 0) == 0;
+            else if (below && l[0] != '#') own += l + "\n", ++n;
+        }
+        if (!CopyFileW(path.c_str(), (path + L".0.7.bak").c_str(), FALSE)) return logf("turfs.txt: no backup, not updated");
+        if (FILE* w = _wfopen(path.c_str(), L"wb")) {
+            fputs(kDefaultTurfs, w);
+            fputs(own.c_str(), w);
+            fclose(w);
+            logf("turfs.txt: the map of 0.8, %d turfs of your own kept (old file: turfs.txt.0.7.bak)", n);
+        }
+        return;
+    }
     std::string keep;
     int kept = 0;
     for (const std::string& l : readLines(path)) {
@@ -873,6 +944,30 @@ void placeInDistricts() {
     }
 }
 
+// The real businesses and buildings of every turf, by its name; a turf you added yourself or renamed has none.
+bool payingKind(const std::string& kind) {
+    static const char* const kPaying[] = {"pawn", "jewels", "loans", "bank", "carwash", "laundry", "salon", "eatery", "hotel", "bar", "club", "liquor", "store",
+                                          "gas", "shop", "electronics", "gym", "clinic", "garage", "guns", "dock", "airstrip", "warehouse", "farm", "gamble"};
+    for (const char* k : kPaying)
+        if (kind == k) return true;
+    return false;
+}
+void loadShops();  // shopkeep.h
+void attachSpots() {
+    size_t n = 0;
+    for (Turf& t : g_turfs) t.spots.clear();
+    for (const SpotRow& r : kSpotRows)
+        for (Turf& t : g_turfs)
+            if (!t.safe && t.name == r.turf) {
+                Spot s;
+                s.pos = vec(r.x, r.y, 0.f), s.kinds = r.kinds;
+                s.paying = payingKind(s.kinds.substr(0, s.kinds.find(',')));
+                t.spots.push_back(s), ++n;
+            }
+    logf("%zu businesses and buildings on the turfs", n);
+    loadShops();
+}
+void keepStarterEasy();
 void loadTurfs() {
     const std::wstring path = g_dataDir + L"\\turfs.txt";
     writeIfMissing(path, kDefaultTurfs);
@@ -892,6 +987,7 @@ void loadTurfs() {
                 for (int i = 0; i < perk::Count; ++i)
                     if (f[2] == kPerks[i].key) d.perk = i;
             if (f.size() > 3 && atof(f[3].c_str()) > 0) d.value = std::clamp(float(atof(f[3].c_str())), 0.1f, 10.f);
+            if (f.size() > 4 && trim(f[4]) == "starter") d.starter = true;
             continue;
         }
         const auto f = split(l, '|');
@@ -910,6 +1006,27 @@ void loadTurfs() {
             if (f[i] == "safe") t.safe = true;
             if (f[i] == "water") t.water = true;
             if (f[i].rfind("in=", 0) == 0) t.district = districtIndex(trim(f[i].substr(3)), true);
+            const size_t eq = f[i].find('=');
+            if (eq == std::string::npos) continue;
+            const std::string key = f[i].substr(0, eq), v = trim(f[i].substr(eq + 1));
+            if (key == "type")
+                for (int k = 0; k < ttype::Count; ++k)
+                    if (v == kTurfTypes[k].key) t.type = k;
+            if (key == "shops") t.shops = std::clamp(atoi(v.c_str()), 0, 12);
+            if (key == "stars") t.stars = std::clamp(atoi(v.c_str()), 0, 5);
+            if (key == "about") t.about = v;
+            if (key == "fits")
+                for (const std::string& r : splitTrim(v, ','))
+                    for (int k = 0; k < racket::Count; ++k)
+                        if (r == kRackets[k].key) t.fits |= 1u << k;
+            if (key == "has")
+                for (const std::string& h : splitTrim(v, ',')) {
+                    if (h == "fence") t.fence = true;
+                    if (h == "police") t.hot = true;
+                    if (h.rfind("op:", 0) == 0)
+                        for (int k = 0; k < racket::Count; ++k)
+                            if (h.substr(3) == kRackets[k].key) t.op = k;
+                }
         }
         t.placed = t.district >= 0;
         t.owner = iniString(save, L"owners", widen(t.name).c_str(), "");
@@ -929,20 +1046,101 @@ void loadTurfs() {
     }
     g_turfs.reserve(g_turfs.size() + 256);  // jobs hold on to turfs while they wait: adding one must not move them
     placeInDistricts();
+    attachSpots();
     logf("%zu turfs in %zu districts loaded", g_turfs.size(), g_districts.size());
+    keepStarterEasy();
 }
 
-void saveOwner(const Turf& t) {
+void shopsChangedHands(Turf& t);  // shopkeep.h
+void saveOwner(Turf& t) {
+    shopsChangedHands(t);
     WritePrivateProfileStringW(L"owners", widen(t.name).c_str(), widen(t.owner).c_str(), (g_dataDir + L"\\save.ini").c_str());
+}
+
+// Key Lento, where you start, is where you learn the game: the two strongest gangs (the most defenders in gangs.txt) hold
+// nothing there, take nothing there and send nobody after you there. The districts say "starter" in turfs.txt; a file
+// from before 0.8.0 doesn't, and then these are.
+const char* const kStarterDistricts[] = {"Upper Lento", "Lento Sound", "Lento Town", "Lower Lento"};
+bool strongGang(const std::string& id) {
+    if (g_gangs.size() < 3) return false;  // nobody left to hold the place
+    std::vector<const Gang*> by;
+    for (const Gang& g : g_gangs) by.push_back(&g);
+    std::stable_sort(by.begin(), by.end(), [](const Gang* a, const Gang* b) { return a->defenders > b->defenders; });
+    return by[0]->id == id || by[1]->id == id;
+}
+bool starterTurf(const Turf& t) { return t.district >= 0 && size_t(t.district) < g_districts.size() && g_districts[size_t(t.district)].starter; }
+bool onStarterIsland(const Vector3& at) {  // within 500 m of a turf there
+    for (const Turf& t : g_turfs)
+        if (starterTurf(t) && dist2d(at, t.center) < t.radius + 500.f) return true;
+    return false;
+}
+// Who the map of this version gives a turf, by its name ("" when it has none, or a strong gang).
+std::string defaultOwner(const std::string& name) {
+    const char* p = kDefaultTurfs;
+    while (*p) {
+        const char* end = strchr(p, '\n');
+        const std::string l(p, end ? size_t(end - p) : strlen(p));
+        p = end ? end + 1 : p + l.size();
+        const auto f = split(l, '|');
+        if (f.size() >= 4 && f[0] == name) return strongGang(f[3]) ? "" : f[3];
+    }
+    return "";
+}
+void keepStarterEasy() {
+    bool marked = false;
+    for (const District& d : g_districts) marked = marked || d.starter;
+    if (!marked)
+        for (District& d : g_districts)
+            for (const char* n : kStarterDistricts) d.starter = d.starter || d.name == n;
+    if (g_gangs.size() < 3) return;
+    std::vector<const Gang*> weak;
+    for (const Gang& g : g_gangs)
+        if (!strongGang(g.id)) weak.push_back(&g);
+    int moved = 0;
+    for (Turf& t : g_turfs) {
+        if (!starterTurf(t) || t.safe) continue;
+        const bool first = strongGang(t.firstOwner), held = strongGang(t.owner);
+        if (!first && !held) continue;
+        if (first) {
+            std::string to = defaultOwner(t.name);
+            if (to.empty() || !gangById(to)) {  // a turf of its own: the weaker gang with the fewest in its district
+                const Gang* best = weak[0];
+                int fewest = 1 << 30;
+                for (const Gang* g : weak) {
+                    int n = 0;
+                    for (const Turf& o : g_turfs) n += o.district == t.district && o.firstOwner == g->id;
+                    if (n < fewest) fewest = n, best = g;
+                }
+                to = best->id;
+            }
+            t.firstOwner = to;
+        }
+        if (held) {
+            logf("Key Lento: %s goes from %s to %s", t.name.c_str(), t.owner.c_str(), t.firstOwner.c_str());
+            t.owner = t.firstOwner;
+            saveOwner(t);
+            ++moved;
+        }
+    }
+    if (moved) logf("Key Lento: %d turfs of the strongest gangs went to the others there", moved);
 }
 
 int g_attackMark = -1;  // the turf under attack, as far as you know: its circle is pink until it's over
 bool marked(const Turf& t) { return g_attackMark >= 0 && &t == &g_turfs[size_t(g_attackMark)]; }
+namespace overlay {  // overlay.h: the map in our own colours, with VISE
+uint32_t areaStyle(const Turf& t);
+void badgeFor(Turf& t);
+}  // namespace overlay
 void showTurf(Turf& t) {
     removeBlip(t.areaBlip);
     removeBlip(t.dotBlip);
+    if (const uint32_t ours = overlay::areaStyle(t)) {
+        const int b = vh::invoke<int>(id::BLIP_ADD_FOR_RADIUS, ours, t.center, t.radius, FALSE);
+        if (blipOk(b)) t.areaBlip = track(b);
+    }
     const std::string style = marked(t) ? "blip_style_objective" : ownerStyle(t.owner);
-    t.areaBlip = addAreaBlip(t.center, t.radius, style);  // no dot in the middle: the minimap keeps those at its edge
+    if (!t.areaBlip) t.areaBlip = addAreaBlip(t.center, t.radius, style);
+    if (t.areaBlip) overlay::badgeFor(t);  // with VISE: a badge in the middle (it goes when the circle goes)
 }
 
 std::vector<size_t> turfsByDistance() {  // nearest to you first
@@ -992,7 +1190,7 @@ void keepTurfsShown() {
     for (size_t i : order) {
         Turf& t = g_turfs[i];
         if (tooFarForMap(t, from, rivals, t.areaBlip ? 250.f : 0.f)) {
-            removeBlip(t.areaBlip);
+            removeBlip(t.areaBlip), removeBlip(t.dotBlip);
             continue;
         }
         if (t.areaBlip) {
@@ -1019,7 +1217,7 @@ void keepTurfsShown() {
         for (size_t k = order.size(); k-- > 0;) {
             Turf& last = g_turfs[order[k]];
             if (!last.areaBlip) continue;
-            if (dist2d(at, last.center) > dist2d(at, t.center) + 500.f) removeBlip(last.areaBlip);
+            if (dist2d(at, last.center) > dist2d(at, t.center) + 500.f) removeBlip(last.areaBlip), removeBlip(last.dotBlip);
             break;
         }
     }
@@ -1106,6 +1304,14 @@ struct CrewMember {
     Vector3 fightPos{};       // where it was at the last check, to see it stand still
     uint64_t outSince = 0, outAsked = 0;  // told to get out of a car: first, last
     int seat = -1;            // the one it was just put in, still to be looked at
+    // revive.h. On the ground deadAt is set too: out of everything, but not lost yet.
+    enum Down { Up, Waiting, Rising } down = Up;
+    uint64_t risingAt = 0;
+    uint64_t joinedAt = 0;    // came out (of hospital, the reserve): at your side first in a fight
+    std::vector<int> tried;   // the medics who had their try
+    int helps = -1;           // a medic: the recruit it is going to, or kneels by
+    uint64_t helpSince = 0, helpAsked = 0, kneelAt = 0;
+    bool here() const { return deadAt == 0 || down != Up; }  // not on the way to hospital
 };
 std::vector<CrewMember> g_crew;
 int g_crewPending = 0;  // recruits queued on the worker, not made yet
@@ -1368,7 +1574,8 @@ int rankIndex() {
     return r;
 }
 const Rank& rank() { return g_eco.ranks[size_t(rankIndex())]; }
-int crewLimit() { return std::min(rank().crew, g_cfg.crewMax); }
+bool g_underboss = false;  // you have one: one more along, lower wages (ranks.h)
+int crewLimit() { return std::min(rank().crew + (g_underboss ? 1 : 0), g_cfg.crewMax); }
 
 std::string money(double v) {
     char b[32];
@@ -1417,12 +1624,13 @@ int loseCred(int v, const char* why) {
     logf("cred -%d (%s) -> %d", v, why, g_bank.cred);
     return v;
 }
+float leaderIncome(const Turf& t);  // with the roster
 #include "district.h"
 
 int crewWages();
 int wagesPerMinute() { return crewWages(); }
 
-void dismissWeakest();  // crew code, later in the file
+void sendWeakestHome();  // crew code, later in the file
 int crewWages();
 void creditKill(const Ped& victim);
 int g_crewKills = 0;  // this war or attack: went down with a hit by your crew
@@ -1432,10 +1640,19 @@ void rosterWarEnd(bool won, int killed);
 // from the bank every minute.
 double g_wageClock = 0, g_lastWarning = -1e9, g_clock = 0;
 float stashRoom(const Turf& t);
-void bagmanMinute();
+void bagmanMinute();  // these four: roots.h
+void rootsMinute(int here);
+namespace rob { void minute(int here); }
+namespace hit { void minute(); void tick(); bool onFoot(); Ped nearest(const Vector3& at, float within); }  // robbery.h
+void countEarned(Turf& t, double v);
+void rootsHeld(Turf& t, bool fought);
+void rootsLost(Turf& t);
 void bossMinute();
+void captainMinute();
 int specSkill(int trade);          // both with the roster
 void crewLoyalty(float points);
+bool fighting();  // boss.h
+constexpr int kUnpaidMinutes = 5;
 void economyTick(double seconds, int here) {
     g_clock += seconds;
     for (Turf& t : g_turfs)
@@ -1449,6 +1666,7 @@ void economyTick(double seconds, int here) {
             const float whole = std::floor(t.stash), got = std::floor(whole * (1.f + kBooks[specSkill(spec::Books)]));
             t.stash -= whole;
             addCash(got, "turf stash");
+            countEarned(t, double(got));
             if (got >= 25.f) notifyf("+%s collected from %s", money(got).c_str(), t.name.c_str());
         }
     }
@@ -1456,16 +1674,37 @@ void economyTick(double seconds, int here) {
     if (g_wageClock >= 60.0) {
         g_wageClock -= 60.0;
         districtMinute();
+        rootsMinute(here);
+        rob::minute(here);
+        hit::minute();
         bossMinute();
         bagmanMinute();
+        captainMinute();
         const int wages = wagesPerMinute();
-        if (wages > 0) {
+        static int unpaid = 0;  // minutes in a row
+        if (wages > 0 && g_bank.cash < wages) {  // short: what lies in the stashes first, wherever that is
+            double lent = 0;
+            for (Turf& t : g_turfs) {
+                if (!mine(t) || underAttack(int(&t - g_turfs.data()))) continue;
+                const float take = std::floor(std::min(t.stash, float(std::ceil(wages - g_bank.cash - lent))));
+                if (take > 0.f) t.stash -= take, lent += double(take);
+            }
+            if (lent > 0) addCash(lent, "stashes, for wages");
+        }
+        if (wages > 0 && g_bank.cash < wages && fighting()) {
+            logf("wages wait: a fight is on");  // nobody talks about money now
+        } else if (wages > 0) {
             addCash(-wages, "wages");
+            if (g_bank.cash >= 0) unpaid = 0;
             if (g_bank.cash < 0) {
                 g_bank.cash = 0;
-                notifyf("You couldn't pay your crew. They won't forget that.");
                 crewLoyalty(kLoyalUnpaid);
-                dismissWeakest();
+                if (++unpaid < kUnpaidMinutes) {
+                    notifyf("You couldn't pay your crew. %d more minutes like this and somebody goes home.", kUnpaidMinutes - unpaid);
+                } else {
+                    unpaid = 0;
+                    sendWeakestHome();
+                }
             } else if (g_bank.cash < wages * 10.0 && g_clock - g_lastWarning > 300.0) {
                 g_lastWarning = g_clock;
                 notifyf("Money's running out: %s left, wages %s a minute. Collect from your turfs.",
@@ -1716,6 +1955,7 @@ void backupPeds(std::vector<Ped>& out);            // below, with the backup car
 std::vector<Ped> g_sentries;
 std::vector<int> g_sentryBlips;  // one per sentry, in the gang's map colour
 int g_sentryTurf = -1;
+bool g_sentryAlarm = false;  // robbery.h: you held up a shop where their lookouts stand
 bool g_sentrySpawning = false;
 uint64_t g_sentryNext = 0;
 
@@ -1723,10 +1963,14 @@ void dropSentries() {
     for (Ped& s : g_sentries) deleteEntity(s);
     for (int& b : g_sentryBlips) removeBlip(b);
     g_sentries.clear();
+    g_sentryAlarm = false;
     g_sentryBlips.clear();
     g_sentryTurf = -1;
 }
 
+int withTag(const Turf& t, int force);  // gang.h: fewer people where your tag is on the wall
+int withShops(const Turf& t, int force);  // shopkeep.h: and where the businesses are with you
+bool inGangColours();
 void startWar(int turfIndex, bool forced = false) {
     Turf& t = g_turfs[size_t(turfIndex)];
     const Gang* g = gangById(t.owner);
@@ -1749,7 +1993,8 @@ void startWar(int turfIndex, bool forced = false) {
         default: break;
     }
     const int full = g->warMax;
-    g_war.total = g_war.toSpawn = expectedForce(*g);
+    g_war.total = g_war.toSpawn = withShops(t, withTag(t, expectedForce(*g))) + std::max(0, t.stars - 3);  // a turf worth a lot is held by more
+    if (now() < t.scaredUntil) g_war.total = g_war.toSpawn = std::max((g_war.total + 1) / 2, g_war.total - 2);  // you ran some of them off
     g_war.maxAlive = atOnce(*g);
     changeStanding(g->id, -10, "attacked");
     if (g_sentryTurf == turfIndex) {  // the sentries are its first defenders
@@ -1821,7 +2066,7 @@ void endWar(bool won, const char* why) {
         addHeat(t.district, 6.f * g_eco.heatShare);
         const int bonus = g_bank.wars < int(g_eco.firstWarsBonus.size()) ? g_eco.firstWarsBonus[size_t(g_bank.wars)] : 0;
         ++g_bank.wars;
-        const int cred = addCred(g_eco.warCred + g_eco.warCredPerDefender * g_war.total + bonus, "war won");
+        const int cred = addCred(g_eco.warCred + g_eco.warCredPerDefender * g_war.total + bonus, "war won") + (inGangColours() ? addCred((g_eco.warCred + g_eco.warCredPerDefender * g_war.total + 5) / 10, "in your colours") : 0);
         const double loot = double(g_eco.lootPerDefender) * g_war.total;
         addCash(loot, "war loot");
         notifyf("%s is yours from %s! +%d cred, +%s loot. Turfs held: %d/%zu", t.name.c_str(), loser.c_str(), cred,
@@ -1985,11 +2230,15 @@ void sentryTick() {
             const float d = dist2d(coords(s), at);
             const bool hurt = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(s, p, TRUE, FALSE) || isKilled(s);
             const bool seen = atWar && d < 30.f && dist2d(at, t.center) < t.radius + 15.f;  // not for driving by
-            if (hurt || seen || (shooting && d < 40.f) || (d < 12.f && PED::IS_PED_RAGDOLL(s))) {
+            const bool alarm = g_sentryAlarm && d < 80.f;
+            if (hurt || seen || alarm || (shooting && d < 40.f) || (d < 12.f && PED::IS_PED_RAGDOLL(s))) {
                 const Gang* g = gangById(t.owner);
-                if (seen && !hurt) notifyf("%s's people know your face. They open fire!", g ? g->name.c_str() : "A rival");
+                g_sentryAlarm = false;
+                if (alarm && !hurt) notifyf("%s's lookouts saw you rob their shop. They open fire!", g ? g->name.c_str() : "A rival");
+                else if (seen && !hurt) notifyf("%s's people know your face. They open fire!", g ? g->name.c_str() : "A rival");
                 else notifyf("You started trouble on %s's turf.", g ? g->name.c_str() : "a rival");
-                logf("sentry triggered the war (%s)", hurt ? "hurt" : shooting ? "shots" : "knocked over");
+                logf("sentry triggered the war (%s)", hurt ? "hurt" : alarm ? "held up their shop" : shooting ? "shots" : "knocked over");
+                if (alarm && !hurt) return startWar(g_sentryTurf, true);
                 return startWar(g_sentryTurf, seen && !hurt);
             }
         }
@@ -2002,7 +2251,7 @@ void sentryTick() {
     float bestGap = 60.f;  // within 60 m of a rival turf's edge
     for (size_t i = 0; i < g_turfs.size(); ++i) {
         const Turf& t = g_turfs[i];
-        if (t.owner == kPlayerId || t.safe || !gangById(t.owner) || warWait(int(i))) continue;
+        if (t.owner == kPlayerId || t.safe || !gangById(t.owner) || warWait(int(i)) || now() < t.scaredUntil) continue;
         const float gap = dist2d(at, t.center) - t.radius;
         if (gap < bestGap) bestGap = gap, best = int(i);
     }
@@ -2045,7 +2294,7 @@ bool outsideSeat(const Ped& p, const Ped& driver, const Vehicle& veh, int seat) 
     }();
     const uint64_t model = vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, veh);
     const bool bed = pickups.count(model) && (measured ? b.y - a.y > 1.3f : seat > 2);  // in the back of a pickup: where a crew belongs
-    const bool outside = !bed && (measured ? a.z - b.z > 0.4f || std::fabs(a.x) - std::fabs(b.x) > 0.45f : seat > 2);
+    const bool outside = !bed && (measured ? a.z - b.z > 0.4f || std::fabs(a.x) - std::fabs(b.x) > 0.45f || a.y - b.y > 1.f : seat > 2);  // above you, beside the car, on the hood (a Toros, test 046)
     logf("seat %d of %llX: %.2f, %.2f, %.2f from the car, you %.2f, %.2f, %.2f%s%s", seat, (unsigned long long)model, a.x, a.y, a.z, b.x, b.y, b.z, measured ? "" : " (not measured)", outside ? ": on the outside, not that one" : bed ? ": in the bed" : "");
     return outside;
 }
@@ -2178,7 +2427,11 @@ struct Recruit {
     int tier = 0, trait = 0, level = 1, xp = 0, kills = 0, wars = 0, weapon = 1, vest = 0;
     int hospital = 0;  // seconds until it's back
     float loyalty = 0.f;    // grows while they walk with you (kLoyalty)
+    int rank = 0;           // in your gang (kCrewRanks)
+    int job = -1, jobLeft = 0, jobLead = 0, rest = 0;  // on a job (kJobs): seconds to go, who leads it; lying low afterwards
+    enum Mood { Unasked, Asked, Push, Back } jobMood = Unasked;  // the leader's call halfway
     int spec = spec::None;  // the trade they learned (kSpecs)
+    std::vector<uint32_t> sold;  // a dealer: the weapons you bought from them once; free from them after that (ammo isn't)
 };
 std::vector<Recruit> g_roster;
 int g_nextRecruitId = 1;
@@ -2212,7 +2465,7 @@ int specSkill(int trade) {  // of the best one who walks with you and is up; 0: 
 int memberHealth(const Recruit& r) {
     float h = float(kTiers[r.tier].health) * (1.f + 0.06f * float(r.level - 1));
     if (r.trait == Tough) h *= 1.25f;
-    h *= 1.f + kLoyalty[loyaltyLevel(r)].health;
+    h *= 1.f + kLoyalty[loyaltyLevel(r)].health + kCrewRanks[r.rank].health;
     return int(h) + kVests[r.vest].health;
 }
 int memberAccuracy(const Recruit& r) {
@@ -2222,10 +2475,16 @@ int memberAccuracy(const Recruit& r) {
     return std::min(a, 95);
 }
 int memberWage(const Recruit& r) {
-    const int w = std::max(1, int(std::lround(float(kTiers[r.tier].wage + r.level / 3) * kLoyalty[loyaltyLevel(r)].wage)));
+    const int w = std::max(1, int(std::lround(float(kTiers[r.tier].wage + r.level / 3) * kLoyalty[loyaltyLevel(r)].wage * (1.f + 0.2f * float(r.rank)))));
     return r.trait == Loyal ? (w + 1) / 2 : w;
 }
-std::string memberTitle(const Recruit& r) { return std::string(kTiers[r.tier].name) + " " + r.name; }
+std::string memberTitle(const Recruit& r) { return std::string(r.rank ? kCrewRanks[r.rank].name : kTiers[r.tier].name) + " " + r.name; }
+float leaderIncome(const Turf& t) {  // what the best one on guard there adds, as a share; and your tag on the wall
+    float best = 0.f;
+    for (const Recruit& r : g_roster)
+        if (r.rank >= RankLieutenant && r.post == t.name && r.hospital == 0) best = std::max(best, kCrewRanks[r.rank].income);
+    return best + (t.tagged ? 0.05f : 0.f);
+}
 int kitPrice() { return gearPrice((g_kit.weapon >= 0 ? kWeapons[g_kit.weapon].price : 0) + kVests[g_kit.vest].price); }
 
 int guardsPosted(const std::string& turf) {
@@ -2246,15 +2505,27 @@ int toHospital(Recruit& r) {
     return pays;
 }
 
+void findUnderboss() {
+    g_underboss = std::any_of(g_roster.begin(), g_roster.end(), [](const Recruit& r) { return r.rank == RankUnderboss && r.hospital == 0; });
+}
 void saveRoster() {
     if (FILE* f = _wfopen((g_dataDir + L"\\crew.txt").c_str(), L"w")) {
-        fprintf(f, "# Vice Wars crew: id | name | model | post | tier | trait | level | xp | kills | wars | weapon | vest | hospital s | loyalty | trade\n");
-        for (const Recruit& r : g_roster)
-            fprintf(f, "%d | %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %.1f | %s\n", r.id, r.name.c_str(),
+        fprintf(f, "# Vice Wars crew: id | name | model | post | tier | trait | level | xp | kills | wars | weapon | vest | hospital s | loyalty | trade | rank | job, s left, leader, call, s of rest | weapons sold once\n");
+        for (const Recruit& r : g_roster) {
+            std::string sold;
+            for (const uint32_t w : r.sold) {
+                char h[12];
+                snprintf(h, sizeof(h), "%s%08X", sold.empty() ? "" : " ", w);
+                sold += h;
+            }
+            fprintf(f, "%d | %s | %s | %s | %d | %d | %d | %d | %d | %d | %d | %d | %d | %.1f | %s | %d | %d %d %d %d %d | %s\n", r.id, r.name.c_str(),
                     r.model.c_str(), r.post.c_str(), r.tier, r.trait, r.level, r.xp, r.kills, r.wars, r.weapon, r.vest,
-                    r.hospital, double(r.loyalty), r.spec >= 0 ? kSpecs[r.spec].key : "-");
+                    r.hospital, double(r.loyalty), r.spec >= 0 ? kSpecs[r.spec].key : "-", r.rank, r.job, r.jobLeft, r.jobLead, int(r.jobMood), r.rest,
+                    sold.empty() ? "-" : sold.c_str());
+        }
         fclose(f);
     }
+    findUnderboss();
     const std::wstring save = g_dataDir + L"\\save.ini";
     WritePrivateProfileStringW(L"crew", L"kit_weapon", std::to_wstring(g_kit.weapon).c_str(), save.c_str());
     WritePrivateProfileStringW(L"crew", L"kit_vest", std::to_wstring(g_kit.vest).c_str(), save.c_str());
@@ -2314,7 +2585,7 @@ void loadRoster() {
             if (v.size() < 13) continue;
             Recruit r;
             r.id = atoi(v[0].c_str()), r.name = v[1], r.model = v[2], r.post = v[3];
-            for (int look = 0; look < kLookCount; ++look) {  // before 0.6 names and models were drawn apart
+            for (int look = 0; look < kLookCount && v.size() < 14; ++look) {  // before 0.6 names and models were drawn apart
                 const std::vector<std::string>& in = kLooks[look].models;
                 if (nameSays(r.name) == 0 || (nameSays(r.name) > 0) == isWoman(r.model)) break;
                 if (std::find(in.begin(), in.end(), r.model) != in.end()) r.model = lookModel(look, r.name);
@@ -2331,6 +2602,14 @@ void loadRoster() {
             if (!(r.loyalty >= 0.f && r.loyalty < 1e6f)) r.loyalty = 0.f;
             for (int s = 0; v.size() > 14 && s < spec::Count; ++s)
                 if (v[14] == kSpecs[s].key) r.spec = s;
+            if (v.size() > 15) r.rank = std::clamp(atoi(v[15].c_str()), 0, kCrewRankCount - 1);
+            if (const std::vector<std::string> j = v.size() > 16 ? splitTrim(v[16], ' ') : std::vector<std::string>{}; j.size() == 5) {
+                r.job = std::clamp(atoi(j[0].c_str()), -1, kJobCount - 1), r.jobLeft = std::clamp(atoi(j[1].c_str()), 0, 3600), r.jobLead = atoi(j[2].c_str());
+                r.jobMood = Recruit::Mood(std::clamp(atoi(j[3].c_str()), 0, 3)), r.rest = std::clamp(atoi(j[4].c_str()), 0, kJobRest);
+            }
+            if (v.size() > 17)
+                for (const std::string& h : splitTrim(v[17], ' '))
+                    if (h != "-" && !h.empty()) r.sold.push_back(uint32_t(strtoul(h.c_str(), nullptr, 16)));
             g_nextRecruitId = std::max(g_nextRecruitId, r.id + 1);
             g_roster.push_back(r);
         }
@@ -2340,12 +2619,13 @@ void loadRoster() {
         for (int i = 0; i < n; ++i) g_roster.push_back(newRecruit(0));
         if (n) saveRoster();
     }
+    findUnderboss();
     logf("roster: %zu (kit %d/%d, look %s)", g_roster.size(), g_kit.weapon, g_kit.vest, kLooks[g_look].name);
 }
 
 int followersLive() {
     int n = 0;
-    for (const CrewMember& c : g_crew) n += c.deadAt == 0 && c.rid >= 0;
+    for (const CrewMember& c : g_crew) n += c.here() && c.rid >= 0;
     return n;
 }
 int crewWages() {
@@ -2353,6 +2633,7 @@ int crewWages() {
     for (const CrewMember& c : g_crew)
         if (c.deadAt == 0)
             if (const Recruit* r = recruitById(c.rid)) w += memberWage(*r);
+    if (g_underboss) w = int(std::lround(float(w) * 0.9f));
     if (perkPower(perk::OldMoney) > 0.f) w = int(std::lround(float(w) * (1.f - 0.25f * perkPower(perk::OldMoney))));
     return w;
 }
@@ -2379,6 +2660,7 @@ std::vector<std::pair<int, int>> g_loyaltyUp;  // recruit, new level
 void addLoyalty(Recruit& r, float points) {
     const int before = loyaltyLevel(r);
     if (points < 0.f && before >= kLoyaltyLevels - 1) return;  // family is for good
+    if (points < 0.f) points = std::max(points, float(kLoyalty[before].from) - r.loyalty);  // what they reached, they keep
     if (points > 0.f && r.trait == Loyal) points *= 1.5f;
     r.loyalty = std::max(0.f, r.loyalty + points);
     const int after = loyaltyLevel(r);
@@ -2437,7 +2719,7 @@ void makeOurs(const Ped& p, bool join = true) {
 int freeSlot() {
     for (int s = 0; s < 7; ++s) {
         bool used = false;
-        for (const CrewMember& c : g_crew) used = used || (c.deadAt == 0 && c.slot == s);
+        for (const CrewMember& c : g_crew) used = used || (c.here() && c.slot == s);
         if (!used) return s;
     }
     return 0;
@@ -2460,7 +2742,7 @@ void dropFromBackup(int rid);  // and out of it
 bool isLive(int rid) {
     if (inBackup(rid)) return true;
     for (const CrewMember& c : g_crew)
-        if (c.rid == rid && c.deadAt == 0) return true;
+        if (c.rid == rid && c.here()) return true;
     return std::find(g_spawning.begin(), g_spawning.end(), rid) != g_spawning.end();
 }
 void spawnFollower(int rid) {
@@ -2498,6 +2780,7 @@ void spawnFollower(int rid) {
         c.rid = rid;
         c.model = model;
         c.slot = slot;
+        c.joinedAt = now();
         c.blip = vh::invoke<int>(id::BLIP_ADD_FOR_COORDS, joaat("blip_style_companion"), coords(p));
         if (blipOk(c.blip)) {
             const int got = vh::invoke<int>(id::BLIP_SET_ATTACHED, c.blip, p, int(0x48C76438u), 0, TRUE);
@@ -2563,6 +2846,7 @@ void hire(int tier) {
 void setPost(int rid, const std::string& post) {
     Recruit* r = recruitById(rid);
     if (!r || r->post == post) return;
+    if (r->job >= 0) return notifyf("%s is on a job.", r->name.c_str());
     if (post == "follow" && followersPosted() >= crewLimit())
         return notifyf("You can take %d along as %s. Send someone home first.", crewLimit(), rank().name.c_str());
     if (safeTurf(post)) return notifyf("%s is safe: no guards needed.", post.c_str());
@@ -2716,21 +3000,26 @@ void buyVest(int rid, int v) {
 void newLook(int rid) {
     Recruit* r = recruitById(rid);
     if (!r) return;
-    r->model = lookModel(g_look, r->name);
+    const bool woman = isWoman(r->model);  // whatever you call them
+    for (int tries = 0; tries < 20; ++tries)
+        if (r->model = lookModel(g_look); isWoman(r->model) == woman) break;
     saveRoster();
     if (r->post == "follow") unspawn(rid), ensureFollowers();
     notifyf("%s changes clothes.", r->name.c_str());
 }
 
 // Broke: the least valuable follower walks out.
-void dismissWeakest() {
+void sendWeakestHome() {  // nobody ever leaves the gang over money: they sit at home until you call them again
     int worst = -1, worstScore = 1 << 30;
     for (const Recruit& r : g_roster) {
-        if (r.post != "follow" || loyaltyLevel(r) >= kLoyaltyLevels - 1) continue;  // family doesn't walk out
-        const int score = r.tier * 100 + r.level;
+        if (r.post != "follow" || r.hospital > 0 || loyaltyLevel(r) >= kLoyaltyLevels - 1 || r.rank >= RankCaptain) continue;  // family and captains stay
+        const int score = r.rank * 150 + r.tier * 100 + r.level;
         if (score < worstScore) worstScore = score, worst = r.id;
     }
-    if (worst >= 0) fire(worst);
+    if (worst < 0) return;
+    const std::string name = recruitById(worst)->name;
+    setPost(worst, "reserve");
+    notifyf("%s goes home until there's money again. Still yours: call them back from the roster.", name.c_str());
 }
 
 // Hospital countdown, guards at their turf while you're near, and the followers you should have. Once a second.
@@ -2741,6 +3030,7 @@ struct Guard {
     int muscle = -1;  // which of the turf's own men
 };
 std::vector<Guard> g_guards;
+bool doorSpot(const Turf& t, float refZ, Vector3* pos, Vector3* hang);  // spots.h
 void dropGuard(int rid) {  // off their post now, not at the next look round: nobody is in two places
     for (size_t i = g_guards.size(); i-- > 0;)
         if (g_guards[i].rid == rid && g_guards[i].muscle < 0) {
@@ -2748,6 +3038,8 @@ void dropGuard(int rid) {  // off their post now, not at the next look round: no
             g_guards.erase(g_guards.begin() + long(i));
         }
 }
+void jobTick();  // ranks.h
+void rankTick();
 void rosterTick() {
     static uint64_t next = 0;
     if (now() < next) return;
@@ -2756,6 +3048,8 @@ void rosterTick() {
     for (Recruit& r : g_roster)
         if (r.hospital > 0 && --r.hospital == 0) notifyf("%s is out of hospital.", r.name.c_str()), changed = true;
     if (changed) saveRoster();
+    jobTick();
+    rankTick();
     if (isDead(me())) return;
     static int seconds = 0;
     if (++seconds >= 60) {  // another minute at your side
@@ -2800,8 +3094,10 @@ void rosterTick() {
                 };
                 if (!rr) return drop();
                 const float a = frand(0.f, 6.2831853f), d = tt.radius * frand(0.1f, 0.5f);
-                Vector3 pos = vec(tt.center.x - std::sin(a) * d, tt.center.y + std::cos(a) * d, coords(me()).z);
-                if (!streetLevel(&pos, pos.z)) pos = vec(tt.center.x, tt.center.y, coords(me()).z);
+                Vector3 pos = vec(tt.center.x - std::sin(a) * d, tt.center.y + std::cos(a) * d, coords(me()).z), hang = tt.center;
+                float roam = tt.radius * 0.5f;
+                if (doorSpot(tt, coords(me()).z, &pos, &hang)) roam = 4.f;  // at the door of one of its businesses
+                else if (!streetLevel(&pos, pos.z)) pos = vec(tt.center.x, tt.center.y, coords(me()).z);
                 Ped p;
                 if (!makePed(rr->model, pos, frand(0.f, 6.2831853f), &p)) return drop();
                 rr = recruitById(rid);
@@ -2811,7 +3107,7 @@ void rosterTick() {
                         applyRecruit(p, *rr);
                         hardenCrew(p, rr->trait == Hothead);
                         makeOurs(p, false);  // not in your ped group: its follow task would pull them off their post
-                        TASK::TASK_WANDER_IN_AREA(p, tt.center, tt.radius * 0.5f, 2.f, 10.f, FALSE);
+                        TASK::TASK_WANDER_IN_AREA(p, hang, roam, 2.f, 10.f, FALSE);
                         return;
                     }
                 deleteEntity(p);  // no longer wanted
@@ -2906,7 +3202,7 @@ bool underAttack(int turf) { return g_attack.phase >= Attack::Live && g_attack.t
 int guardPower(const std::string& turf, int* count) {
     int power = 0, n = 0;
     for (const Recruit& r : g_roster)
-        if (r.post == turf && r.hospital == 0) power += 10 * (r.tier + 1) + 2 * r.level + kVests[r.vest].health / 20, ++n;
+        if (r.post == turf && r.hospital == 0) power += 10 * (r.tier + 1) + 2 * r.level + kVests[r.vest].health / 20 + kCrewRanks[r.rank].guard, ++n;
     if (count) *count = n;
     return power;
 }
@@ -3083,9 +3379,15 @@ void endAttack(bool held) {
     if (held) {
         const int cred = addCred(5 + g_attack.down, "turf held");
         notifyf("%s held against %s! +%d cred.", t.name.c_str(), who.c_str(), cred);
+        rootsHeld(t, fought);
         for (Recruit& r : g_roster)
             if (r.post == t.name && r.hospital == 0) addXp(r, 20);
-        if (fought) crewLoyalty(kLoyalHeld);
+        if (fought) {
+            crewLoyalty(kLoyalHeld);
+            for (const CrewMember& c : g_crew)
+                if (Recruit* r = c.deadAt ? nullptr : recruitById(c.rid)) ++r->wars, addXp(*r, 20);
+            for (Recruit& r : g_roster) r.wars += r.post == t.name && r.hospital == 0;
+        }
     } else if (raid) {
         const int lost = loseCred(fought ? (g_eco.loseTurf + 1) / 2 : g_eco.loseTurf, "turf lost");
         notifyf("%s took %s from you%s.%s", who.c_str(), t.name.c_str(), fought ? "" : ", and nobody stopped them",
@@ -3095,12 +3397,13 @@ void endAttack(bool held) {
         saveOwner(t);
         showTurf(t);
         wreckTurf(t);
+        rootsLost(t);
         over = true;
         for (Recruit& r : g_roster)
             if (r.post == t.name) r.post = "reserve";  // the guards come home
         if (g && !g->linesWon.empty()) bossSays(*g, g->linesWon, t.name);
     } else {
-        const float stolen = std::floor(t.stash * kVaults[t.vault].stolen);
+        const float stolen = std::floor(t.stash * kVaults[t.vault].stolen * (rootStep(t) >= 3 ? 0.5f : 1.f));
         t.stash -= stolen;
         const int lost = loseCred(fought ? (g_eco.loseDriveBy + 1) / 2 : g_eco.loseDriveBy, "drive-by not stopped");
         const std::string word = lost ? " Word gets around: -" + std::to_string(lost) + " street cred." : "";
@@ -3109,6 +3412,7 @@ void endAttack(bool held) {
         else
             notifyf("%s shot up %s and left: the stash was empty.%s", who.c_str(), t.name.c_str(), word.c_str());
         robEquipment(t, who);
+        if (t.tagged && irand(2)) t.tagged = false, notifyf("They crossed out your tag in %s as well.", t.name.c_str());
     }
     saveRoster();
     logf("=== %s on %s by %s: %s (%d of %d down, %d with the crew) ===", g_attack.raid ? "raid" : "drive-by", t.name.c_str(), who.c_str(),
@@ -3196,6 +3500,9 @@ void planAttack(Force want = Force::No, int reclaim = -1) {
         const float gap = dist2d(at, t.center);
         w *= gap < 1500.f ? 3.f : gap < 4000.f ? 1.5f : 1.f;
         w += std::min(8.f, moneyLure(t) / 20.f);  // where there is something to get
+        w *= 0.5f + 0.25f * float(std::clamp(t.stars, 1, 5));  // what it's worth: a five-star turf twice as often as a two
+        if (t.type == ttype::Homes) w *= 0.5f;                 // nothing much there
+        if (t.hot) w *= 0.6f;                                    // the police station around the corner
         if (kSecurity[t.security].defence >= 45) w *= 0.7f;
         open.push_back(int(i)), weight.push_back(w);
     }
@@ -3221,6 +3528,7 @@ void planAttack(Force want = Force::No, int reclaim = -1) {
             had += t.firstOwner == gg.id && t.district == goal.district && !t.safe;
         }
         if (reclaim >= 0 ? had == 0 : holds == 0) continue;
+        if (starterTurf(goal) && strongGang(gg.id)) continue;  // Key Lento: not them
         able.push_back(&gg);
         keen.push_back(1.f + (goal.firstOwner == gg.id ? 3.f : 0.f) + (around ? 2.f : 0.f) + float(std::max(0, 50 - standing(gg.id))) / 12.f);
     }
@@ -3851,13 +4159,14 @@ Ped nearestDefender(const Vector3& pos) {
     return best;
 }
 
-bool crewFighting() { return g_war.on || g_attack.phase == Attack::Live; }
+bool crewFighting() { return g_war.on || g_attack.phase == Attack::Live || hit::onFoot(); }  // hit.h: a hit you fight out of the car
 
-// Who the crew fights: the war's defenders, or the people attacking a turf of yours (not further than 90 m off).
+// Who the crew fights: the war's defenders, the people attacking a turf of yours (not further than 90 m off), or a hit sent
+// after you (from the car while they chase you, on foot once they get out).
 Ped nearestFoe(const Vector3& pos) {
     if (g_war.on) return nearestDefender(pos);
     Ped best;
-    if (g_attack.phase != Attack::Live) return best;
+    if (g_attack.phase != Attack::Live) return hit::nearest(pos, 90.f);
     float bd = 90.f;
     for (const Ped& p : g_attack.people) {
         if (!exists(p) || isKilled(p)) continue;
@@ -3867,8 +4176,11 @@ Ped nearestFoe(const Vector3& pos) {
     return best;
 }
 
+#include "revive.h"
+
 void updateCrew() {
     const uint64_t t = now();
+    startOfFight();
     static uint64_t nextPrune = 0;
     if (t >= nextPrune) nextPrune = t + 10000, pruneOrders();
     const Ped m = me();
@@ -3887,18 +4199,16 @@ void updateCrew() {
         }
         if (c.deadAt == 0 && isKilled(c.ped)) {
             c.deadAt = t;
-            removeBlip(c.blip);
             changed = true;
-            if (Recruit* r = recruitById(c.rid)) {
-                const int bill = toHospital(*r);
-                addLoyalty(*r, kLoyalShot);
-                notifyf("%s is down: hospital for %d:%02d, %s. (%d with you)", r->name.c_str(), r->hospital / 60, r->hospital % 60,
-                        money(bill).c_str(), crewAlive());
-            } else {
-                notifyf("A crew member is down (%d left)", crewAlive());
-            }
+            c.helps = -1, c.kneelAt = 0;
+            c.tried.clear();
+            if (waitsForMedic(c, t)) c.down = CrewMember::Waiting;
+            else toHospitalNow(c, t);
+        } else if (c.down != CrewMember::Up) {
+            downTick(c, t);
+            changed = changed || c.down == CrewMember::Up;
         }
-        if (c.deadAt && t - c.deadAt > 15000) {
+        if (c.deadAt && c.down == CrewMember::Up && t - c.deadAt > 15000) {
             deleteEntity(c.ped);
             g_crew.erase(g_crew.begin() + long(i));
             continue;
@@ -3927,6 +4237,8 @@ void updateCrew() {
             continue;
         }
 
+        if (helpTick(c, t)) continue;  // a medic, on the way to somebody who is down
+
         // In your car, with someone to shoot at: from the window.
         if (veh.valid() && PED::GET_VEHICLE_PED_IS_USING(c.ped, FALSE) == veh) {
             const Ped foe = nearestFoe(at);
@@ -3945,6 +4257,12 @@ void updateCrew() {
             if (gettingOut(c, m, t)) continue;
             Ped foe = c.target;
             if (!foe.valid() || !exists(foe) || isKilled(foe) || dist2d(at, coords(foe)) > 70.f) foe = nearestFoe(at);
+            // Just back (from hospital, say) in the middle of a fight: 20 s at your side, taking on only who comes near you.
+            // Alone at the defenders they were shot down again and again (2026-12-19).
+            if (c.joinedAt && t - c.joinedAt < 20000 && foe.valid() && dist2d(coords(foe), here) > 25.f) {
+                foe = Ped{};
+                if (!c.following) logf("crew %d: just back, with you first", c.rid);
+            }
             if (foe.valid()) {
                 if (PED::IS_PED_GROUP_MEMBER(c.ped, PED::GET_PED_GROUP_INDEX(m), FALSE)) PED::REMOVE_PED_FROM_GROUP(c.ped);
                 if (foe != c.target) {
@@ -3953,6 +4271,16 @@ void updateCrew() {
                 }
                 c.target = foe;
                 c.following = false;
+                // Saved by the medic in the last 30 s and still lying: on their feet, now and then. Only then: in cover they
+                // crouch with the head as low, and were pulled out of the fight for it (2026-12-19).
+                static std::map<int, uint64_t> lifted;
+                const auto saved = g_savedAt.find(c.rid);
+                const bool justSaved = saved != g_savedAt.end() && t - saved->second < 30000;
+                if (justSaved && lyingDown(c.ped) && !PED::IS_PED_IN_ANY_VEHICLE(c.ped, FALSE, FALSE, FALSE) && t - lifted[c.rid] > 8000) {
+                    lifted[c.rid] = t;
+                    TASK::CLEAR_PED_TASKS_IMMEDIATELY(c.ped, FALSE, FALSE);
+                    logf("crew %d: still on the ground, put on their feet", c.rid);
+                }
                 if (orderFight(c.ped, foe)) logf("crew %d: not fighting yet, order again", c.rid);
                 continue;
             }
@@ -4015,10 +4343,15 @@ float textWidth(const std::string& s, float size);
 // middle of a capital is 0.73 x the size below the y that drawText takes (measured on a screenshot), not half.
 float midText(float top, float height, float size) { return top + height / 2.f - 0.73f * size; }
 #include "labels.h"
+#include "pocket.h"
+#include "paint.h"
 #include "build.h"
+#include "gang.h"
 #include "backup.h"
 #include "cars.h"
+#include "ranks.h"
 #include "boss.h"
+#include "roots.h"
 
 namespace zombix { void start(); }  // specialists.h
 void loadMapKey();
@@ -4027,7 +4360,7 @@ void keepCrewOurs() {
     if (now() < g_nextCrewSide) return;
     g_nextCrewSide = now() + 2000;
     for (const CrewMember& c : g_crew)
-        if (c.deadAt == 0 && exists(c.ped)) makeOurs(c.ped, !crewFighting()), PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(c.ped, TRUE);
+        if (c.deadAt == 0 && exists(c.ped)) makeOurs(c.ped, !crewFighting() && c.helps < 0), PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(c.ped, TRUE);
 }
 
 // The unlock board. A save from before it existed: whatever you already had stays open.
@@ -4079,11 +4412,17 @@ struct Item {
     uint32_t tint = 0;                                         // or the value in this colour
     int ghost = -1;                                            // the piece it puts down: shown where it will stand
     int points = 0;                                            // the id of the piece it is about: marked
+    bool note = false;                                         // only explains: can be selected for its text, Enter does nothing
 };
+
+// What a row gets that only explains something: action(label, text, readOnly, value).
+void readOnly() {}
 
 Item action(std::string label, std::string desc, std::function<void()> run, std::string value = "") {
     Item i;
     i.label = std::move(label), i.desc = std::move(desc), i.run = std::move(run), i.value = std::move(value);
+    const auto f = i.run.target<void (*)()>();
+    i.note = f && *f == &readOnly;
     return i;
 }
 Item info(std::string label, std::string value = "") {
@@ -4117,6 +4456,7 @@ Item owned(Item i, const char* value) {
 }
 
 bool g_menuOpen = false;
+void closeMenu() { g_menuOpen = false; }
 int g_sel = 0;
 volatile bool g_keyMenu = false, g_keyUp = false, g_keyDown = false, g_keyEnter = false, g_keyBack = false;
 volatile bool g_keyLeft = false, g_keyRight = false;  // turn the ghost
@@ -4151,14 +4491,98 @@ void stoodStill(uint64_t from, uint64_t until) {  // the game, between these mom
     g_mapKey = g_lastKey, g_mapKeyWorks = true;
     WritePrivateProfileStringW(L"ui", L"map_key", std::to_wstring(g_mapKey).c_str(), (g_dataDir + L"\\save.ini").c_str());
 }
-void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
+#include "typing.h"
+
+// The menu key, chosen in the menu: the next key you press (Esc: keep the old one). Any key will do but those the menu itself
+// needs (Enter, Backspace, the arrows) and Ctrl (the menu key doesn't count with Ctrl held); one that something else also
+// uses (the runners, ViceMenu, VISE, ViceHook, Kerosene, the game) is taken all the same, with a word about it.
+volatile bool g_pickKey = false;
+volatile int g_pickedKey = 0;
+std::string keyName(int vk) {
+    if (vk >= VK_F1 && vk <= VK_F24) return "F" + std::to_string(vk - VK_F1 + 1);
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return "Num " + std::to_string(vk - VK_NUMPAD0);
+    switch (vk) {
+    case VK_HOME: return "Home";
+    case VK_END: return "End";
+    case VK_PRIOR: return "Page Up";
+    case VK_NEXT: return "Page Down";
+    case VK_DELETE: return "Delete";
+    case VK_INSERT: return "Insert";
+    case VK_MULTIPLY: return "Num *";
+    case VK_DIVIDE: return "Num /";
+    case VK_SUBTRACT: return "Num -";
+    case VK_ADD: return "Num +";
+    case VK_DECIMAL: return "Num .";
+    case VK_SCROLL: return "Scroll Lock";
+    case VK_PAUSE: return "Pause";
+    case VK_ESCAPE: return "Esc";
+    case VK_RETURN: return "Enter";
+    case VK_SPACE: return "Space";
+    }
+    if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) return std::string(1, char(vk));
+    return "key " + std::to_string(vk);
+}
+// Kerosene's keys when it chooses them itself (its settings.ini, "auto"): ghost, clean, noclip, first person.
+bool keroseneRuns() { return GetModuleHandleW(L"Kerosene.asi") != nullptr; }
+bool keroseneKey(int vk) { return vk == VK_F1 || vk == VK_F3 || vk == VK_F11 || vk == VK_F12; }
+const char* keyRefused(int vk) {  // why not, or nullptr
+    if (vk == VK_RETURN || vk == VK_BACK || vk == VK_UP || vk == VK_DOWN || vk == VK_LEFT || vk == VK_RIGHT) return "one the menu needs";
+    if (vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL) return "Ctrl: the menu key doesn't count with it";
+    return nullptr;
+}
+const char* keyShared(int vk) {  // who else uses it, or nullptr
+    if (vk == VK_F2 || (vk >= VK_F5 && vk <= VK_F10)) return "the runner (larp, VODKA)";
+    if (keroseneKey(vk) && keroseneRuns()) return "Kerosene (ghost, clean, noclip or first person)";
+    if (vk == VK_F4) return "ViceMenu and VISE";
+    if (vk == VK_INSERT) return "ViceHook (its reload key)";
+    const bool loose = (vk >= VK_F1 && vk <= VK_F24) || (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) || vk == VK_HOME || vk == VK_END ||
+                       vk == VK_PRIOR || vk == VK_NEXT || vk == VK_DELETE || vk == VK_MULTIPLY || vk == VK_DIVIDE || vk == VK_SUBTRACT ||
+                       vk == VK_ADD || vk == VK_DECIMAL || vk == VK_SCROLL || vk == VK_PAUSE;
+    return loose ? nullptr : "the game, maybe";
+}
+void setMenuKey(int vk) {
+    g_cfg.menuKey = vk;
+    WritePrivateProfileStringW(L"keys", L"menu", std::to_wstring(vk).c_str(), (g_dir + L"\\TurfWar.ini").c_str());
+    logf("menu key: %s (%d)", keyName(vk).c_str(), vk);
+}
+// In the menu, once a frame: the key that was pressed while choosing one.
+void pickedKey() {
+    if (!g_pickKey) return;
+    if (!g_menuOpen) return void(g_pickKey = false);
+    const int k = g_pickedKey;
+    if (!k) return;
+    g_pickedKey = 0;
+    g_pickKey = false;
+    if (k == VK_ESCAPE) return notifyf("The menu key stays %s.", keyName(g_cfg.menuKey).c_str());
+    if (k == g_cfg.menuKey) return notifyf("The menu key stays %s.", keyName(k).c_str());
+    if (const char* why = keyRefused(k)) {
+        g_pickKey = true;
+        static int lastKey = 0;  // held, or the key's repeat coming in as new presses (seen with F8 in larp): say it once
+        static uint64_t lastAt = 0;
+        if (k == lastKey && now() - lastAt < 2000) return void(lastAt = now());
+        lastKey = k, lastAt = now();
+        return notifyf("%s can't be the menu key: it's %s. Press another one, or Esc.", keyName(k).c_str(), why);
+    }
+    setMenuKey(k);
+    if (const char* also = keyShared(k))
+        notifyf("The Vice Wars menu opens with %s now. %s uses it too: both will answer it.", keyName(k).c_str(), also);
+    else notifyf("The Vice Wars menu opens with %s now.", keyName(k).c_str());
+}
+
+void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
     if (isUpNow) return;
+    if (g_pickKey) {  // choosing the menu key: this one is it
+        if (!wasDownBefore) g_pickedKey = int(key);
+        return;
+    }
+    if (g_typing.on) return typeKey(key, scan, wasDownBefore != FALSE);
     if (!wasDownBefore) {
         g_lastKey = key, g_lastKeyAt = now();
         ++g_keyStats[key].presses;
         if (opensMap(key)) g_noPlatesUntil = now() + 900, g_openMap = true;
     }
-    if (int(key) == g_cfg.menuKey && !wasDownBefore) g_keyMenu = true;
+    // Not with Ctrl: Ctrl+F12 is LarpMoreBetter's bug report
+    if (int(key) == g_cfg.menuKey && !wasDownBefore && !(GetAsyncKeyState(VK_CONTROL) & 0x8000)) g_keyMenu = true;
     if (!g_menuOpen) return;
     if (key == VK_UP) g_keyUp = true;          // repeats allowed: hold to scroll
     else if (key == VK_DOWN) g_keyDown = true;
@@ -4283,8 +4707,11 @@ void tick() {
 }
 }  // namespace survey
 
-// Our own colour for an owner: your crew aqua, each gang one of the brand's colours (by its place in gangs.txt).
+namespace overlay { uint32_t colourOf(const std::string& owner); }
+// Our own colour for an owner: as on the game's map when Vice Wars colours it (overlay.h); else your crew aqua, each gang
+// one of the brand's colours (by its place in gangs.txt).
 uint32_t ownerColour(const std::string& owner) {
+    if (const uint32_t c = overlay::colourOf(owner)) return (c << 8) | 0xFFu;
     static const uint32_t kGangColours[] = {0xFF2E88FF, 0xFFC94AFF, 0xFF8C42FF, 0xB48CFFFF, 0xFF4747FF, 0x7CFF6BFF};
     if (owner == kPlayerId) return 0x22E5D4FF;
     for (size_t i = 0; i < g_gangs.size(); ++i)
@@ -4404,16 +4831,25 @@ enum Page {
     PageMain, PageRoster, PageMember, PageHire, PageArmory, PageLook,
     PageTurf, PageRackets, PageEquipment, PagePieces, PageTurfCar, PageGuards,  // only on a turf of yours
     PageBoard, PageBranch, PageDistricts, PageDistrict, PageRides, PageColours,
-    PageRules, PageFavour, PageTrade, PageTalk
+    PageRules, PageFavour, PageTrade, PageTalk,
+    PageGang, PageGangCars, PagePaint, PageJobs, PageShow, PageBusiness
 };
 int g_page = PageMain, g_memberId = 0, g_armoryFor = 0;  // g_armoryFor: a recruit's id, or 0 for the standard kit
 
-#include "pocket.h"
+#include "spots.h"
+#include "shopkeep.h"
+#include "robbery.h"
+#include "hit.h"
 #include "specialists.h"
 #include "pages.h"
+#include "gang_pages.h"
+#include "overlay.h"
 
+void rankRows(std::vector<Item>& items, const Recruit& r);  // gang_pages.h
+void renameMember(int rid);
 std::string postText(const Recruit& r) {
     if (inBackup(r.id)) return "in a backup car";
+    if (r.job >= 0) return "on a job " + mmss(r.jobLeft);
     if (r.hospital > 0) {
         char b[32];
         snprintf(b, sizeof(b), "hospital %d:%02d", r.hospital / 60, r.hospital % 60);
@@ -4435,13 +4871,13 @@ std::vector<Item> crewPageItems() {
         for (const Recruit& r : g_roster) {
             const int id = r.id;
             items.push_back(action(r.name,
-                                   std::string(kTiers[r.tier].name) + ", level " + std::to_string(r.level) + ". " +
+                                   (r.rank ? std::string(kCrewRanks[r.rank].name) + ". " : std::string()) + kTiers[r.tier].name + ", level " + std::to_string(r.level) + ". " +
                                        kTraits[r.trait].name + ": " + kTraits[r.trait].text + ". " + std::to_string(r.kills) +
-                                       " kills in " + std::to_string(r.wars) + " wars. " + kWeapons[r.weapon].name + ", " +
+                                       " kills in " + std::to_string(r.wars) + " fights. " + kWeapons[r.weapon].name + ", " +
                                        kVests[r.vest].name + ". " + kLoyalty[loyaltyLevel(r)].name +
                                        (r.spec >= 0 ? std::string(", your ") + kSpecs[r.spec].lower : std::string()) + ".",
                                    [id] { g_memberId = id, g_page = PageMember; },
-                                   std::string(r.spec >= 0 ? kSpecs[r.spec].brief : kTiers[r.tier].name) + " Lv " + std::to_string(r.level) + "  " + postText(r)));
+                                   (readyForRank(r) ? "!  " : "") + std::string(r.rank ? kCrewRanks[r.rank].name : r.spec >= 0 ? kSpecs[r.spec].brief : kTiers[r.tier].name) + " Lv " + std::to_string(r.level) + "  " + postText(r)));
         }
         items.push_back(back(PageMain));
     } else if (g_page == PageMember) {
@@ -4456,16 +4892,17 @@ std::vector<Item> crewPageItems() {
                                                        std::to_string(xpToNext(r->level)) + " xp)"));
         items.push_back(info(kTraits[r->trait].name, kTraits[r->trait].text));
         items.push_back(info("Health / aim", std::to_string(memberHealth(*r)) + " / " + std::to_string(memberAccuracy(*r))));
-        items.push_back(info("Record", std::to_string(r->kills) + " kills, " + std::to_string(r->wars) + " wars"));
+        items.push_back(info("Record", std::to_string(r->kills) + " kills, " + std::to_string(r->wars) + " fights"));
         items.push_back(info("Gear", std::string(kWeapons[r->weapon].name) + ", " + kVests[r->vest].name));
         items.push_back(info("Wage", money(memberWage(*r)) + " a minute when with you"));
         items.push_back(info("Where", postText(*r)));
+        rankRows(items, *r);
         items.push_back(header("LOYALTY"));
         items.push_back(info("Loyalty", loyaltyValue(*r)));
         if (const int next = loyaltyLevel(*r) + 1; next < kLoyaltyLevels)
             items.push_back(action("Next step", std::string(kLoyalty[next].name) + ": " + kLoyalty[next].text +
                                                     ". It grows while they walk with you, and with every war won, raid held and bullet taken together.",
-                                   [] {}, kLoyalty[next].name));
+                                   readOnly, kLoyalty[next].name));
         Item trade = action(r->spec >= 0 ? "Another trade" : "Teach a trade",
                             "A trade counts while they walk with you, and gets better with loyalty.",
                             [id] {
@@ -4500,9 +4937,12 @@ std::vector<Item> crewPageItems() {
                                              "From level 5. The level starts over, on better base stats.",
                                              [id] { promote(id); }, money(next.cost / 2)), next.need, next.cost / 2));
         }
+        items.push_back(action("Another name", "Type what you want to call them. Tab gives you an idea.", [id] { renameMember(id); }));
         items.push_back(action("New clothes", std::string("A new look from your crew look (") + kLooks[g_look].name + ").",
                                [id] { newLook(id); }));
-        items.push_back(action("Kick out of the gang", "Gone for good.", [id] { fire(id), g_page = PageRoster; }));
+        items.push_back(action("Kick out of the gang", "Gone for good, with everything they learned.", [id] {
+            if (sure("kick them out for good")) fire(id), g_page = PageRoster;
+        }));
         items.push_back(back(PageRoster));
     } else if (g_page == PageHire) {
         items.push_back(header("HIRE"));
@@ -4566,6 +5006,8 @@ std::vector<Item> gangPageItems() {
     items.push_back(header(g.name));
     const int st = standing(g.id);
     items.push_back(info("Standing", std::string(standingName(st)) + "  " + std::to_string(st) + "/100"));
+    if (const std::string w = hit::warning(g.id); !w.empty()) items.push_back(info("Hits", w));
+    if (strongGang(g.id)) items.push_back(info("Key Lento", "One of the two strongest: they hold nothing there and send nobody there."));
     items.push_back(info("Style", kPersonalityNames[int(g.personality)]));
     items.push_back(info("Strength", std::string(forceName(g)) + ", about " + std::to_string(expectedForce(g)) + " in a war"));
     if (!g.boss.name.empty()) items.push_back(info("Boss", g.boss.name + (g.bossNick.empty() ? "" : " \"" + g.bossNick + "\"")));
@@ -4627,6 +5069,7 @@ std::vector<Item> menuItems(int here) {
     if (g_page != PageMain) return crewPageItems();
     g_gangPage = -1;
     std::vector<Item> items;
+    callRows(items);
     if (fightHere()) {
         items.push_back(header("FIGHT"));
         const int wait = backupWait(), price = backupPrice(), home = int(backupCrew().size());
@@ -4648,9 +5091,10 @@ std::vector<Item> menuItems(int here) {
         const Gang* g = gangById(t.owner);
         items.push_back(info(t.name, ownerName(t.owner)));
         items.push_back(action("Take over " + t.name,
-                               "Start a war: " + std::to_string(g ? expectedForce(*g) : 0) + " soldiers of " +
+                               "Start a war: " + std::to_string(g ? withShops(t, withTag(t, expectedForce(*g))) + std::max(0, t.stars - 3) : 0) + " soldiers of " +
                                    ownerName(t.owner) + " come for you. Take them all down to win the turf.",
                                [here] { startWar(here); }));
+        tagRow(items, here);
     } else if (here >= 0) {
         const Turf& t = g_turfs[size_t(here)];
         if (t.safe) items.push_back(info(t.name, "home: safe, nothing to build"));
@@ -4673,17 +5117,21 @@ std::vector<Item> menuItems(int here) {
     }
 
     items.push_back(header("GANG"));
-    items.push_back(action("Unlock board", "Six branches to spend street cred on, in any order: crew, specialists, weapons, cars, turfs and style.",
+    items.push_back(action("Unlock board", "Eight branches to spend street cred on, in any order: crew, specialists, weapons, cars, money, services, turfs and style.",
                            [] { g_page = PageBoard; },
                            std::to_string(nodesOwned()) + "/" + std::to_string(int(node::Count)) + (nodesToBuy() ? "  !" : "")));
     items.push_back(action("Districts", "Hold every turf in a district and you run it: more income and a perk for the whole gang, and rivals who want it back.",
                            [] { g_page = PageDistricts; }, std::to_string(g_bosses) + " run by you"));
+    items.push_back(action("The trade", "What your grow houses, labs, presses and docks make sells on your own strips and in your nightlife, for more.",
+                           [] { g_page = PageBusiness; }, tradeTag()));
     items.push_back(info("Income", perMinute(totalRate()) + ", wages " + money(wagesPerMinute())));
     if (const int next = rankIndex() + 1; next < int(g_eco.ranks.size()))
         items.push_back(info("Next: " + g_eco.ranks[size_t(next)].name,
                              std::to_string(g_bank.lifetime) + "/" + std::to_string(g_eco.ranks[size_t(next)].cred) + " cred earned"));
-    items.push_back(action("Call a ride", "Have a car brought to the road nearest you.", [] { g_page = PageRides; }));
-    items.push_back(action("Your colour", "The colour of your turfs on the map.", [] { g_page = PageColours; }));
+    items.push_back(action("Your gang", "Its name, its tag on the walls, its cars and their paint, and its colour on the map.", [] { g_page = PageGang; }, gangTag()));
+    if (const int c = gangCar(); c >= 0)
+        items.push_back(nodeGated(action(std::string("Call your ") + kCars[c].name, "Your gang's car, on the road nearest you.", [c] { callRide(c); }, rideTag(c)), node::None, ridePrice(c)));
+    items.push_back(action(gangCar() >= 0 ? "Call another car" : "Call a ride", "Have a car brought to the road nearest you.", [] { g_page = PageRides; }));
 
     items.push_back(header("CREW"));
     char crewCount[64];
@@ -4691,7 +5139,9 @@ std::vector<Item> menuItems(int here) {
     items.push_back(info(g_cfg.playerGang, crewCount));
     specialistRows(items);
     items.push_back(action("Roster", "Everyone in your gang: level, kills, gear, where they are. Enter on a name: their page.",
-                           [] { g_page = PageRoster; }));
+                           [] { g_page = PageRoster; }, peopleReady() ? std::to_string(peopleReady()) + " to promote  !" : ""));
+    items.push_back(action("Jobs", "Send a Sergeant or higher out with people you have at home: money and street cred, at a risk.", [] { g_page = PageJobs; },
+                           jobsRunning() ? std::to_string(jobsRunning()) + " running" : ""));
     items.push_back(action("Hire", "Hire people. Better ones open on the unlock board.", [] { g_page = PageHire; }));
     items.push_back(action("Standard kit", "The weapon and vest every new hire gets. Costs street cred to set; every hire then pays for the kit.",
                            [] { g_armoryFor = 0, g_page = PageArmory; }));
@@ -4716,6 +5166,9 @@ std::vector<Item> menuItems(int here) {
     if (g_cfg.testAttacks && g_attack.phase == Attack::None && openTurfCount() > 0)
         items.push_back(action("Test: a drive-by", "A rival car comes past your nearest turf, shooting from the windows, after a 30 s warning.",
                                [] { planAttack(Force::DriveBy); }));
+    if (g_cfg.testAttacks && g_attack.phase == Attack::None && !g_war.on && !hit::going())
+        items.push_back(action("Test: a hit", "The gang that likes you least sends a car after you now: it comes up from behind and tries to run you off the road.",
+                               [] { hit::test(); }));
 
     if (g_cfg.testAttacks && g_attack.phase == Attack::None && g_reclaim.district < 0 && managed(here)) {
         const District* d = districtOf(g_turfs[size_t(here)]);
@@ -4723,6 +5176,8 @@ std::vector<Item> menuItems(int here) {
             items.push_back(action("Test: they want it back", "The old owners of this district come for it, a few raids in a row.",
                                    [here] { startReclaim(g_turfs[size_t(here)].district); }));
     }
+
+    if (g_cfg.carShow) items.push_back(action("Showroom", "Every car of the game in front of you, one by one. (TurfWar.ini [debug] car_show=1)", [] { g_page = PageShow; }));
 
     items.push_back(header("RIVALS"));
     for (const Gang& g : g_gangs) {
@@ -4748,6 +5203,17 @@ std::vector<Item> menuItems(int here) {
                            [] {
                                if (sure("give up every turf")) resetTurfs();
                            }));
+
+    items.push_back(header("SETTINGS"));
+    items.push_back(action("Menu key",
+                           g_pickKey ? "Press the key you want for this menu now, or Esc to keep " + keyName(g_cfg.menuKey) + "."
+                                     : "Enter, then the key you want for this menu, any but Enter, Backspace, the arrows and Ctrl. If "
+                                       "something else uses it too, it says so.",
+                           [] {
+                               g_pickedKey = 0, g_pickKey = true;
+                               notifyf("Press the key you want for the Vice Wars menu (Esc: keep %s).", keyName(g_cfg.menuKey).c_str());
+                           },
+                           g_pickKey ? "press a key..." : keyName(g_cfg.menuKey)));
     return items;
 }
 
@@ -4796,17 +5262,22 @@ void moveSel(const std::vector<Item>& items, int dir) {
 
 void runMenu(int here) {
     g_ghostRow = -1, g_pointRow = 0;
+    pickedKey();
     if (g_keyMenu) {
         g_keyMenu = false;
         g_menuOpen = !g_menuOpen;
         g_sel = -1;
         if (g_menuOpen) {  // in a fight: the main menu, with the backup on top. On a turf of yours: that turf's
-            if (fightHere()) g_page = PageMain, g_gangPage = -1;
+            if (fightHere() || g_call) g_page = PageMain, g_gangPage = -1;
             else if (favourClose()) g_page = PageFavour, g_gangPage = -1;
             else if (g_facing) g_talkTo = g_facing, g_page = PageTalk, g_gangPage = -1;
             else if (managed(here)) g_page = PageTurf, g_gangPage = -1;
             else if ((g_page >= PageTurf && g_page <= PageGuards) || g_page == PageTalk) g_page = PageMain;
         }
+    }
+    if (g_typing.on) {  // the keys are for the text
+        g_keyUp = g_keyDown = g_keyEnter = g_keyBack = g_keyLeft = g_keyRight = false;
+        if (!g_menuOpen || isDead(me())) g_typing.on = false;
     }
     if (!g_menuOpen) {
         g_keyUp = g_keyDown = g_keyEnter = g_keyBack = g_keyLeft = g_keyRight = false;
@@ -4905,7 +5376,7 @@ void runMenu(int here) {
     drawText(kVersion, x + w - 0.010f, midText(y, 0.045f, 0.015f), 0.015f, 0x0D0A1AB0, 2);
     }
     char crew[128];
-    snprintf(crew, sizeof(crew), "%s  |  %s  |  %s  |  %d cred  |  %d/%zu turfs", g_cfg.playerGang.c_str(),
+    snprintf(crew, sizeof(crew), "%s%s  |  %s  |  %d cred  |  %d/%zu turfs", g_cfg.playerGang.size() > 9 ? "" : (g_cfg.playerGang + "  |  ").c_str(),
              rank().name.c_str(), money(g_bank.cash).c_str(), g_bank.cred, playerTurfCount(), g_turfs.size());
     drawText(crew, x + 0.012f, midText(y + bandH, 0.034f, 0.017f), 0.017f, kGrey, 0);
 
@@ -4925,7 +5396,8 @@ void runMenu(int here) {
             drawRect(x + 0.006f, ry + 0.002f, 0.003f, row - 0.004f, kPink);
         }
         // Locked rows are dim with an orange "Locked: <rank>"; too dear is red, what you have is aqua.
-        const uint32_t col = it.mark == Item::Locked ? 0x8A7FA3FF : selectable(it) ? 0xF5EFFFFF : kGrey;
+        // A row that only explains is a shade dimmer, and the line at the bottom says so in words.
+        const uint32_t col = it.mark == Item::Locked ? 0x8A7FA3FF : it.note ? 0xC4BBD8FF : selectable(it) ? 0xF5EFFFFF : kGrey;
         const uint32_t marks[] = {sel ? kGold : kGrey, 0xFF8C42FF, 0xFF6B6BFF, kAqua};
         drawText(it.label.c_str(), x + 0.018f, midText(ry, row, 0.018f), 0.018f, col, 0);
         if (!it.value.empty()) drawText(it.value.c_str(), x + w - 0.014f, midText(ry, row, 0.016f), 0.016f, it.tint ? it.tint : marks[it.mark], 2);
@@ -4935,13 +5407,17 @@ void runMenu(int here) {
     // More above or below: small arrows at the right.
     const char* more = first > 0 ? (last < items.size() ? "^ v more" : "^ more") : last < items.size() ? "v more" : "";
     if (*more) drawText(more, x + w - 0.014f, midText(y + h, 0.045f, 0.013f), 0.013f, kGrey, 2);
-    drawText(g_ghostRow >= 0 ? "Up/Down select   Left/Right turn   Enter put down" : "Up/Down select   Enter choose   Backspace close",
+    const bool noteSel = g_sel >= 0 && g_sel < int(items.size()) && items[size_t(g_sel)].note;
+    drawText(g_ghostRow >= 0 ? "Up/Down select   Left/Right turn   Enter put down"
+             : noteSel       ? "Up/Down select   Backspace close   This row only explains"
+                             : "Up/Down select   Enter choose   Backspace close",
              x + 0.012f, midText(y + h, 0.045f, 0.014f), 0.014f, kGrey, 0);
 
     // What the selected row does: a box to the right of the menu, level with the row, kept on screen.
     if (g_page != PageMain) g_turfMap = false;  // on the other pages it would cover what you build
     if (g_gangPage >= 0) drawGangLore(x + w + 0.006f, y);
     else if (g_page == PageDistrict && !g_turfMap) drawDistrictCard(x + w + 0.006f, y);
+    else if (g_page == PageBusiness && !g_turfMap) drawTradeCard(x + w + 0.006f, y);
     else if (g_turfMap) drawTurfMap(x + w + 0.006f, y, 0.97f - (x + w + 0.006f), 0.88f);
     else if (!desc.empty() && selY >= 0.f) {
         const std::vector<std::string> lines = wrap(desc, 48);
@@ -5051,13 +5527,16 @@ void drawTag(const Ped& p, const std::string& text, uint32_t colour, const Vecto
 // Sentries carry their gang's name, so you can tell them from passers-by; the guards of your own turfs "Guard" and who
 // it is (the turf's own men have no name).
 void drawTags() {
+    drawDowned();
+    drawTagsOnWalls();
     // Not while they speak: the words come in the same place (test 041).
     if (g_favour.on && !speaks(g_favour.ped)) drawTag(g_favour.ped, g_favour.name + " wants a word", 0xFFC94AFF, coords(me()));
     if (g_ghost.kind >= 0 && !g_ghost.rests) {  // between you and it
         const Vector3 at = g_ghost.pos, m = coords(me());
         drawPlate(vec((at.x + m.x) / 2.f, (at.y + m.y) / 2.f, m.z + 0.9f),
-                  g_ghost.ok ? std::string(pieceName(g_ghost.kind)) + (g_ghost.obj.valid() || g_ghost.fails >= 2 ? "" : " (loading)") : g_ghost.why, g_ghost.ok ? 0x22E5D4FF : 0xFF4747FF);
+                  g_ghost.ok ? std::string(pieceName(g_ghost.kind)) + (g_ghost.obj.valid() || g_ghost.fails >= 2 ? "" : " (loading)") + ghostNote() : g_ghost.why, g_ghost.ok ? 0x22E5D4FF : 0xFF4747FF);
     }
+    drawSuitedSpot();
     if (g_pointRow && g_menuOpen)
         for (const Turf& t : g_turfs)
             for (const Piece& p : t.pieces)
@@ -5155,6 +5634,10 @@ void forgetWorld() {
     g_guards.erase(std::remove_if(g_guards.begin(), g_guards.end(), [](const Guard& gd) { return gd.ped.valid(); }), g_guards.end());
     g_orders.clear(), g_carShooters.clear(), g_bodies.clear(), g_oldCars.clear(), g_crewCars.clear();
     g_ride = Vehicle{}, g_rideBlip = 0;
+    forgetSpots();
+    shop::forget();
+    paint::g_queue.clear(), paint::g_done.clear();
+    g_spray = Spraying{}, g_show = Showroom{}, g_typing.on = false;
     g_lastCar = Vehicle{}, g_facing = 0;
     if (g_favour.on) g_favour = Favour{}, g_favourAt = now() + 2 * 60000;
     for (Turf& t : g_turfs) {
@@ -5203,6 +5686,32 @@ bool worldBusy(bool started) {
 }
 
 // ---- Fibers -------------------------------------------------------------------------------------------------------
+// What we cost: the time of our own part of a frame, in the log every 20 seconds.
+struct FrameCost {
+    LARGE_INTEGER hz{}, from{};
+    double sum = 0, tickSum = 0, worst = 0;
+    int frames = 0, ticks = 0;
+    uint64_t next = 0, since = 0;
+    void start() {
+        if (!hz.QuadPart) QueryPerformanceFrequency(&hz);
+        QueryPerformanceCounter(&from);
+    }
+    void stop(bool tick) {
+        LARGE_INTEGER to;
+        QueryPerformanceCounter(&to);
+        const double ms = double(to.QuadPart - from.QuadPart) * 1000.0 / double(hz.QuadPart);
+        if (!since) since = now(), next = since + 20000;
+        (tick ? tickSum : sum) += ms, worst = std::max(worst, ms);
+        ++(tick ? ticks : frames);
+        if (now() < next) return;
+        const double all = double(std::max<uint64_t>(1, now() - since));
+        logf("cost: %.1f frames a second; ours %.2f ms a frame, %.2f ms with the quarter-second work, worst %.1f: %.1f%% of the time", (frames + ticks) * 1000.0 / all,
+             sum / std::max(1, frames), tickSum / std::max(1, ticks), worst, (sum + tickSum) * 100.0 / all);
+        *this = FrameCost{};
+    }
+} g_frameCost;
+
+void goToTick(const Ped& p);  // [debug] go_to, further down
 void mainFiber() {
     bool ready = false;
     uint64_t nextTick = 0;
@@ -5227,12 +5736,17 @@ void mainFiber() {
             restoreCrew();
             saveBlipList();
             char key[32];
-            snprintf(key, sizeof(key), g_cfg.menuKey == VK_F11 ? "F11" : "key %d", g_cfg.menuKey);
+            snprintf(key, sizeof(key), "%s", keyName(g_cfg.menuKey).c_str());
             notifyf("Vice Wars %s: %zu turfs on the map. %s opens the menu.", kVersion, g_turfs.size(), key);
+            if (keroseneKey(g_cfg.menuKey) && keroseneRuns())
+                notifyf("%s is also one of Kerosene's keys. Choose another for Vice Wars in its menu: SETTINGS, Menu key (Delete, say).", key);
         }
+        goToTick(p);
+        g_frameCost.start();
+        const bool tick = now() >= nextTick;
         const int here = turfAt(coords(p));
         if (g_openMap) g_openMap = false, openMap();
-        if (now() >= nextTick) {
+        if (tick) {
             nextTick = now() + 250;
             static uint64_t lastEco = now();
             const uint64_t ecoNow = now();
@@ -5244,11 +5758,18 @@ void mainFiber() {
             updateCrew();
             rosterTick();
             muscleTick();
+            spotsTick();
+            shop::tick(here);
+            overlay::tick();
             attackTick();
             backupTick();
             rideTick();
             turfCarTick();
             baseTick();
+            bayTick(here);
+            tagTick(0.25f);
+            paint::tick();
+            showTick();
             turfVisit(here);
             bossTick();
             specialistTick();
@@ -5265,6 +5786,8 @@ void mainFiber() {
             static int part = -1;  // all of it once, then each part every 10 s
             if (now() >= nextSave) nextSave = now() + 2500, saveBank(part), part = (part + 1) % kBankParts;
             survey::tick();
+            rob::tick();
+            hit::tick();
             static uint64_t nextSurveySave = 0;
             if (now() >= nextSurveySave) nextSurveySave = now() + 30000, survey::save();
         }
@@ -5275,10 +5798,43 @@ void mainFiber() {
         drawBanner(g_menuOpen);
         drawToasts();
         runMenu(here);
+        drawShow();
+        drawTyping();
         if (labels::g_state == labels::State::Searching) labels::searchTick();
         ghostTick(here, g_ghostRow);
+        shop::listTick();
+        overlay::frameTick();
+        g_frameCost.stop(tick);
         WAIT(0);
     }
+}
+
+// [debug] go_to: 20 s after the game is loaded and calm (the story may still put you somewhere in the first seconds).
+void goToTick(const Ped& p) {
+    static uint64_t at = 0;
+    if (g_cfg.goTo.empty() || at == 1) return;
+    if (!at) at = now() + 20000;
+    if (now() < at || !calm() || PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) return;
+    at = 1;
+    for (const Turf& t : g_turfs)
+        if (!g_cfg.goTo.empty() && t.name == g_cfg.goTo)
+            for (const Spot& s : t.spots)
+                if (s.paying) {  // held up high until the ground there is loaded
+                    const Vector3 to = vec(s.pos.x + 2.f, s.pos.y, 0.f);
+                    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p, vec(to.x, to.y, 250.f), FALSE, FALSE, FALSE, 0.f);
+                    ENTITY::FREEZE_ENTITY_POSITION(p, TRUE);
+                    float z = 0.f;
+                    bool found = false;
+                    for (int i = 0; i < 100 && !found; ++i) {  // 10 s at most
+                        STREAMING::REQUEST_COLLISION_AT_COORD(vec(to.x, to.y, 20.f));
+                        WAIT(100);
+                        found = groundZ(to.x, to.y, 250.f, &z);
+                    }
+                    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p, vec(to.x, to.y, (found ? z : 20.f) + 0.5f), FALSE, FALSE, FALSE, 0.f);
+                    ENTITY::FREEZE_ENTITY_POSITION(p, FALSE);
+                    logf("debug: to %s on %s (%.1f, %.1f, ground %s)", spotWords(mainKind(s)), t.name.c_str(), s.pos.x, s.pos.y, found ? "found" : "not found");
+                    break;
+                }
 }
 
 void workerFiber() {
@@ -5312,6 +5868,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         loadEconomy();
         loadBank();
         loadBuilds();
+        loadTags();
+        loadRoots();
+        loadGangCars();
         updateDistricts(false);
         scriptRegister(module, mainFiber);
         scriptRegister(module, workerFiber);

@@ -3,12 +3,10 @@
 #pragma once
 
 int carDiscount(int price);  // specialists.h: a mechanic who walks with you
-int ridePrice(int which) { return carDiscount(kCars[which].call); }
+int ridePrice(int which) { return ownCar(which) ? 0 : carDiscount(kCars[which].call); }
+std::string rideTag(int which) { return ownCar(which) ? "yours, free" : money(ridePrice(which)); }
 int carPrice(int which) { return std::max(10, int(std::lround(float(kCars[which].price) * g_eco.priceShare / 10.f)) * 10); }
 int carBill(int which) { return carDiscount(int(std::lround(float(carPrice(which)) * kCarBill))); }
-
-// Models that turned out to have no room for a crew, for as long as the game runs: not offered again.
-std::set<int> g_smallCars;
 
 // Worker fiber only. Null when it can't be had; SMALL when that is because it has fewer than four seats.
 Vehicle makeCar(int which, const Vector3& pos, float face, bool* small) {
@@ -38,6 +36,7 @@ Vehicle makeCar(int which, const Vector3& pos, float face, bool* small) {
         VEHICLE::SET_VEHICLE_TYRES_CAN_BURST(car, FALSE);
     }
     g_crewCars.push_back(car);
+    paintOurs(car);
     return car;
 }
 Vehicle carYouUse() { return PED::IS_PED_IN_ANY_VEHICLE(me(), FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me(), FALSE) : Vehicle{}; }
@@ -47,6 +46,7 @@ Vehicle g_ride;
 int g_rideBlip = 0;
 bool g_rideComing = false;
 uint64_t g_rideAt = 0;  // when the next one can be had
+const char* g_rideOwn = nullptr;  // the one out there is a car of yours
 void callRide(int which) {
     const CarInfo& r = kCars[which];
     const node::Id need = kCarNeed[r.group];
@@ -81,7 +81,7 @@ void callRide(int which) {
         if (!car.valid()) return failed(kCars[which].model, small ? "That one has no room for your crew. Your money's back, pick another." : "They couldn't get that one. Your money's back.");
         removeBlip(g_rideBlip);
         if (g_ride.valid()) g_oldCars.push_back(g_ride);  // the one before: gone once you're well away
-        g_ride = car;
+        g_ride = car, g_rideOwn = ownCar(which) ? kCars[which].name : nullptr;
         g_rideBlip = addPedBlip(car, "blip_style_companion");
         g_rideAt = now() + 3 * 60000;
         logf("ride: %s at %.0f m", kCars[which].model, dist2d(coords(car), at));
@@ -90,6 +90,10 @@ void callRide(int which) {
 }
 void rideTick() {
     if (g_rideBlip && (!exists(g_ride) || PED::GET_VEHICLE_PED_IS_USING(me(), FALSE) == g_ride)) removeBlip(g_rideBlip);
+    if (g_ride.valid() && exists(g_ride) && isDead(g_ride)) {  // free, but not to be thrown away
+        if (g_rideOwn) g_rideAt = now() + 6 * 60000, notifyf("Your %s is a wreck. They need 6 minutes to get you another.", g_rideOwn);
+        g_oldCars.push_back(g_ride), removeBlip(g_rideBlip), g_ride = Vehicle{};
+    }
     if (g_ride.valid() && exists(g_ride) && dist2d(coords(g_ride), coords(me())) > 400.f) {  // left behind
         g_oldCars.push_back(g_ride);
         removeBlip(g_rideBlip);

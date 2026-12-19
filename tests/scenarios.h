@@ -98,15 +98,15 @@ static void sBoss() {
     g_bank.cash = 600000, g_bank.cred = g_bank.lifetime = 20000;
     for (int r = 0; r < 6; ++r) for (int n = 0; n < node::Count; ++n) if (!g_board[n]) buyNode(node::Id(n));
     CHECK(nodesOwned() == node::Count);
-    const int dk = districtIndex("Key Lento", false);
+    const int dk = districtIndex("Grassrivers", false);
     District& d = g_districts[size_t(dk)];
-    conquerDistrict("Key Lento");
+    conquerDistrict("Grassrivers");
     CHECK(d.boss);
     CHECK(d.paid);
     CHECK(d.heat >= 35);
     dump("boss");
     calmDown();
-    const int ti = turfNamed("Marina");
+    const int ti = turfNamed("Cottonmouth Shacks");
     Turf& t = g_turfs[size_t(ti)];
     go(t.center);
     CHECK(managed(turfAt(ME().pos)));
@@ -299,7 +299,7 @@ static void sCrew() {
     for (bool& b : g_board) b = false;
     g_bank.cash = 100000, g_bank.lifetime = 5000, g_bank.cred = 0;
     // the tiers
-    const int ti = turfNamed("Marina");
+    const int ti = turfNamed("Cottonmouth Shacks");
     Turf& t = g_turfs[size_t(ti)];
     t.owner = kPlayerId, t.pieces.clear();
     go(t.center);
@@ -373,6 +373,86 @@ static void sCrew() {
     pills = 0, g_specReady.clear(), g_noRoom = true, run(5);  // the game doesn't do it
     CHECK(pills == 0 && waitLeft(rid) > 50 && waitLeft(rid) < 61);
     g_noRoom = false, pills = 3;
+
+    {  // down, but not dead: the medic gets one try
+        static float luck = 0.f;
+        g_reviveRoll = [] { return luck; };
+        auto member = [](int id) -> CrewMember* { for (CrewMember& c : g_crew) if (c.rid == id) return &c; return nullptr; };
+        auto again = [&] {  // everybody up and here
+            g_savedAt.clear(), a.hospital = b.hospital = 0, run(25);
+            if (!member(rid) || !member(rib)) ensureFollowers(), run(3);
+            CHECK(member(rid) && member(rib) && member(rid)->deadAt == 0 && member(rib)->deadAt == 0);
+            pedOf(a).hp = pedOf(a).maxHp, pedOf(b).hp = pedOf(b).maxHp;
+            pedOf(a).pos = vec(ME().pos.x + 12, ME().pos.y, 10), pedOf(b).pos = vec(ME().pos.x - 4, ME().pos.y, 10);
+        };
+        const int tier = tradeSkill(a) - 1;
+        again();
+        luck = kMedic[tier].chance - 0.01f;
+        const size_t crewed = g_crew.size();
+        const double had = g_bank.cash;
+        pedOf(b).hp = 8;
+        run(1);
+        CHECK(member(rib)->down == CrewMember::Waiting && b.hospital == 0 && member(rid)->helps == rib);
+        run(12);
+        CHECK(member(rib) && member(rib)->down == CrewMember::Up && member(rib)->deadAt == 0 && b.hospital == 0 && pedOf(b).revived == 1);
+        CHECK(pedOf(b).hp >= int(0.55f * float(memberHealth(b))) && pedOf(b).hp < memberHealth(b));
+        CHECK(member(rid)->helps < 0 && g_crew.size() == crewed && g_bank.cash >= had - 100);
+        pedOf(b).hp = 8, run(1);  // not twice so soon
+        CHECK(member(rib)->down == CrewMember::Up && member(rib)->deadAt != 0 && b.hospital > 0);
+
+        again();  // no luck, and nobody else to try
+        luck = kMedic[tier].chance + 0.01f;
+        pedOf(b).hp = 8, run(1);
+        CHECK(member(rib)->down == CrewMember::Waiting);
+        run(12);
+        CHECK(b.hospital > 0 && member(rid)->helps < 0);
+
+        again();  // dead is dead
+        luck = 0.f;
+        pedOf(b).hp = 0, run(1);
+        CHECK(b.hospital > 0);
+
+        again();  // the medic has nobody to help them
+        pedOf(a).hp = 8, run(1);
+        CHECK(a.hospital > 0 && member(rib)->helps < 0);
+
+        again();  // dies while waiting; and the game that doesn't take the kneeling
+        g_kneels = false;
+        pedOf(b).hp = 8, run(1), W[member(rib)->ped.a].hp = 0, run(1);
+        CHECK(b.hospital > 0 && member(rid)->helps < 0);
+        again();
+        pedOf(b).hp = 8, run(12);
+        CHECK(b.hospital == 0 && member(rib)->deadAt == 0);
+        g_kneels = true;
+
+        again();  // the medic goes down on the way: nobody left
+        pedOf(b).hp = 8, run(1), pedOf(a).hp = 8, run(2);
+        CHECK(a.hospital > 0 && b.hospital > 0);
+
+        again();  // two medics: the second one tries too
+        Recruit* z = nullptr;
+        for (Recruit& r : g_roster) if (r.id != rid && r.id != rib && member(r.id)) z = &r;
+        if (z) {
+            const int was = z->spec;
+            z->spec = spec::Medic, z->hospital = 0;
+            static int rolls = 0;
+            rolls = 0;
+            g_reviveRoll = [] { return ++rolls == 1 ? 1.f : 0.f; };
+            pedOf(*z).hp = pedOf(*z).maxHp, pedOf(*z).pos = ME().pos;
+            pedOf(b).hp = 8, run(20);
+            CHECK(rolls == 2 && b.hospital == 0 && member(rib)->deadAt == 0);
+            z->spec = was;
+        } else printf("  (no third one for two medics)\n");
+        again();  // in a car: as before
+        const uint64_t car = add(KCar, ME().pos, 0);
+        pedOf(b).car = car, pedOf(b).seat = 1, pedOf(b).hp = 8;
+        run(1);
+        CHECK(b.hospital > 0);
+        W.erase(car);
+        g_reviveRoll = [] { return frand(0.f, 1.f); };
+        again();
+        pills = 3;
+    }
     CHECK(tradeSkill(a) == 3 && specSkill(spec::Medic) == 3);
     b.hospital = 0;
     toHospital(b);
@@ -404,6 +484,14 @@ static void sCrew() {
     g_ammo[g_given] = 12;
     buyAmmo(rib);
     CHECK(g_bank.cash == money0 - 30 && g_ammo[g_given] == 200);
+    // the same gun from the same dealer again: free, only the ammo is paid (and kept over a save)
+    CHECK(recruitById(rib) && soldBefore(*recruitById(rib), kStock[1].hash));
+    g_ammo[g_given] = 12, money0 = g_bank.cash;
+    buyStock(rib, 1), run(1);
+    printf("  the same gun again: %.0f -> %.0f\n", money0, double(g_bank.cash));
+    CHECK(std::fabs(g_bank.cash - money0 + ammoPrice(kStock[1].hash)) < 20 && g_ammo[g_given] == 200);
+    saveRoster(), loadRoster();
+    CHECK(recruitById(rib) && soldBefore(*recruitById(rib), kStock[1].hash));
     money0 = g_bank.cash;
     buyStock(rib, 6);  // skill 3
     buyStock(rib, 20);  // somebody else's
@@ -428,7 +516,7 @@ static void sCrew() {
     onKey('M', 0, 0, FALSE, FALSE, FALSE, FALSE), run(0.1);
     CHECK(circles() == int(g_turfs.size()));
     run(6);
-    CHECK(circles() == few);
+    CHECK(std::abs(circles() - few) <= 4);  // the nearest ones again (a few more may stay, just out of reach)
     // an attack, and you drive there with them: they get out when you do, and fight
     planAttack(Force::Raid);
     for (int s = 0; s < 200 && g_attack.phase == Attack::Warning; ++s) run(1);
@@ -466,6 +554,14 @@ static void sCrew() {
         for (CrewMember& m : g_crew) { seated += W[m.ped.a].car == c; CHECK(W[m.ped.a].car == 0 || W[m.ped.a].seat < 3); }
         CHECK(seated == std::min(2, int(g_crew.size())));
         CHECK(g_outsideSeats.begin()->second.size() == 2);
+        {  // and the hood (a Toros, test 046)
+            Ent& x = W[g_crew.back().ped.a];
+            const auto car = x.car; const auto seat = x.seat;
+            x.car = c, x.seat = 5;
+            Vehicle v = PED::GET_VEHICLE_PED_IS_USING(me(), FALSE);
+            CHECK(outsideSeat(g_crew.back().ped, me(), v, 5));
+            x.car = car, x.seat = seat;
+        }
         leaveCar(ME()), leaveCar(W[stranger]), run(4);
         W.erase(stranger), W[c].model = modelKey("bison");  // a pickup: the bed is fine, for everybody
         ME().car = c, ME().seat = -1;
@@ -553,7 +649,7 @@ static void sBackup() {
         for (int n = 0; n < node::Count; ++n) if (kNodes[n].branch == BranchCars || kNodes[n].branch == BranchCrew) buyNode(node::Id(n));
     for (int i = 0; i < 6; ++i) hire(1);
     for (auto& r : g_roster) if (r.post == "follow") setPost(r.id, "reserve");
-    const int ti = turfNamed("Supermarket Row");
+    const int ti = turfNamed("Cousin Carlo's");
     go(g_turfs[size_t(ti)].center);
     callBackup();
     CHECK(g_backups.empty());  // no fight
@@ -614,7 +710,7 @@ static void sCars() {
     run(5);
     calmDown();
     g_bank.cash = 100000, g_bank.cred = g_bank.lifetime = 5000;
-    const int ti = turfNamed("Marina"), other = turfNamed("Supermarket Row");
+    const int ti = turfNamed("Cottonmouth Shacks"), other = turfNamed("Supermarket Row");
     conquer(ti), conquer(other), calmDown();
     Turf& t = g_turfs[size_t(ti)];
     TurfCar& c = t.car;
@@ -740,8 +836,8 @@ static void sCars() {
 static void sReload() {
     run(6);
     dump("reloaded");
-    const Turf& t = g_turfs[size_t(turfNamed("Marina"))];
-    printf("  Marina: %s, security %d, vault %d, rackets %d, pieces %zu, landmark %d, legend %d, respect %.0f\n", t.owner.c_str(), t.security, t.vault, racketCount(t),
+    const Turf& t = g_turfs[size_t(turfNamed("Cottonmouth Shacks"))];
+    printf("  Cottonmouth Shacks: %s, security %d, vault %d, rackets %d, pieces %zu, landmark %d, legend %d, respect %.0f\n", t.owner.c_str(), t.security, t.vault, racketCount(t),
            t.pieces.size(), g_districts[size_t(t.district)].landmark, g_districts[size_t(t.district)].hero, g_districts[size_t(t.district)].respect);
     CHECK(nodesOwned() == node::Count);
     CHECK(t.pieces.size() > 4);
@@ -762,7 +858,7 @@ static void loadSave() {
 static void sLoad() {
     run(6);
     calmDown();
-    conquer(turfNamed("Marina"));
+    conquer(turfNamed("Cottonmouth Shacks"));
     run(5);
     const int ti = turfNamed("Supermarket Row");
     ME().pos = g_turfs[size_t(ti)].center;
@@ -801,7 +897,7 @@ static void sMonkey(bool rich, double minutes) {
                 if (t.district == d && !t.safe) t.owner = kPlayerId, saveOwner(t);
         }
         updateDistricts(true);
-        for (Recruit& r : g_roster) r.loyalty = rf(0, 900), r.spec = int(R() % spec::Count);
+        for (Recruit& r : g_roster) r.wars = int(R() % 60), r.kills = int(R() % 250), r.loyalty = rf(0, 900), r.spec = int(R() % spec::Count);
     }
     const uint64_t end = g_simTime + uint64_t(minutes * 60000);
     uint64_t nextMove = 0, nextDump = 0;
@@ -836,6 +932,7 @@ static void sMonkey(bool rich, double minutes) {
         if (R() % 12 == 0) g_keyUp = true;
         if (R() % 7 == 0) g_keyEnter = true;
         if (R() % 40 == 0) g_keyBack = true;
+        if (g_typing.on && R() % 10 == 0) onKey(DWORD(R() % 4 == 0 ? VK_RETURN : R() % 4 == 0 ? VK_TAB : 'A' + R() % 26), 0, 0, FALSE, FALSE, FALSE, FALSE);
         if (R() % 90 == 0) onKey(R() % 2 ? 'M' : 'W', 0, 0, FALSE, FALSE, FALSE, FALSE);
         if (ME().hp <= 0) { run(6); ME().hp = 200, leaveCar(ME()); ME().pos = vec(rf(-3000, 0), rf(-6000, 2000), 10); }
         frame();
@@ -859,26 +956,26 @@ static void sLook() {
     for (int i = 0; i < 2; ++i) g_keyDown = true, run(0.1);
     shot(L"main");
     for (int page : {PageBoard, PageBranch, PageDistricts}) g_page = page, g_sel = -1, run(0.2), shot((L"page" + std::to_wstring(page)).c_str());
-    g_turfs[size_t(turfNamed("Bank Corner"))].owner = kPlayerId;
-    go(g_turfs[size_t(turfNamed("Bank Corner"))].center);
+    g_turfs[size_t(turfNamed("Crastenburg"))].owner = kPlayerId;
+    go(g_turfs[size_t(turfNamed("Crastenburg"))].center);
     g_page = PageTurf, g_sel = -1, run(0.2), shot(L"turf");
     g_bank.cash = 1e5;
     g_page = PageRackets, g_sel = -1, run(0.2), shot(L"rackets");
     for (int b : {BranchMoney, BranchServices}) g_branch = b, g_page = PageBranch, g_sel = -1, run(0.2), shot(b == BranchMoney ? L"board-money" : L"board-services");
     {
-        Turf& bt = g_turfs[size_t(turfNamed("Bank Corner"))];
-        openRacket(size_t(turfNamed("Bank Corner")), racket::Bingo), run(1);
+        Turf& bt = g_turfs[size_t(turfNamed("Crastenburg"))];
+        openRacket(size_t(turfNamed("Crastenburg")), racket::Bingo), run(1);
         CHECK(unitsPlaced(bt, racket::Bingo) == 1);
         g_racket = 0, g_page = PageEquipment, g_sel = -1, run(1), shot(L"equipment");
         for (int i = 0; i < 12; ++i) g_keyDown = true, run(0.1);
         shot(L"equipment-end");
         g_page = PageTurf, g_sel = -1, run(0.2), shot(L"turf-money");
-        closeRacket(size_t(turfNamed("Bank Corner")), 0);
+        closeRacket(size_t(turfNamed("Crastenburg")), 0);
         CHECK(racketCount(bt) == 0 && unitsPlaced(bt, racket::Bingo) == 0);
     }
     g_bank.cash = 1e5;
     {
-        const size_t bank = size_t(turfNamed("Bank Corner"));
+        const size_t bank = size_t(turfNamed("Crastenburg"));
         g_page = PageRides, g_sel = -1, run(0.2), shot(L"rides");
         grantNode(node::CrewRide), grantNode(node::Garage), grantNode(node::WorkTrucks);
         g_page = PageTurfCar, g_sel = -1, run(1), shot(L"cars");
@@ -892,7 +989,7 @@ static void sLook() {
         sellTurfCar(bank), run(1);
     }
     g_page = PagePieces, g_sel = -1, run(1), shot(L"pieces");
-    buyPiece(size_t(turfNamed("Bank Corner")), 1), run(2);
+    buyPiece(size_t(turfNamed("Crastenburg")), 1), run(2);
     ME().pos.y += 1.f;
     for (int i = 0; i < 40 && !g_pointRow; ++i) g_keyDown = true, run(0.1);
     CHECK(g_pointRow != 0);
@@ -915,7 +1012,7 @@ static void sLook() {
     g_favour.on = true, g_favour.name = "Dre Pike", g_favour.ped = Ped{add(KPed, vec(ME().pos.x + 20, ME().pos.y, 10), 0), 7};
     shot(L"favour");
     g_favour = Favour{};
-    g_attack.turf = turfNamed("Strip Mall"), g_attack.gang = "gatorroad", g_attack.raid = true, g_attack.phase = Attack::Away;
+    g_attack.turf = turfNamed("One Stop"), g_attack.gang = "gatorroad", g_attack.raid = true, g_attack.phase = Attack::Away;
     g_attack.endsAt = now() + 100000;
     shot(L"away");
     g_attack = Attack{};
@@ -926,12 +1023,12 @@ static void sLook() {
     CHECK(powerIn(away).boss());
     g_keyMenu = true, run(0.2), shot(L"district-menu");
     g_district = away, g_page = PageDistrict, g_sel = -1, run(0.2), shot(L"district-page");
-    g_turfs[size_t(turfNamed("Sunny Condos"))].owner = "lowtide";
+    g_turfs[size_t(turfNamed("Fast Cash Corner"))].owner = "lowtide";
     CHECK(!powerIn(away).boss() && powerIn(away).held == 3);
     g_menuOpen = false;
-    const Vector3 by = g_turfs[size_t(turfNamed("Station Square"))].center;
+    const Vector3 by = g_turfs[size_t(turfNamed("Food Mart Flats"))].center;
     go(vec(by.x - 160.f, by.y, 10.f)), run(3), shot(L"enter-hand");  // beside it: its sentries would start something
-    go(g_turfs[size_t(turfNamed("Bank Corner"))].center);
+    go(g_turfs[size_t(turfNamed("Crastenburg"))].center);
     g_menuOpen = false;
     const Vector3 at = ME().pos;
     say(Ped{add(KPed, vec(at.x + 2, at.y, 10), 0), 7}, "Coffee's on the house, boss.");
@@ -958,14 +1055,14 @@ static void sPerf() {
     calmDown();
     go(vec(5000, 5000, 10));
     measure("far from everything", 120);
-    const int dk = districtIndex("Key Lento", false);
+    const int dk = districtIndex("Grassrivers", false);
     for (Turf& t : g_turfs) if (t.district != dk && R() % 2) t.owner = kPlayerId;
     for (Turf& t : g_turfs) if (t.district == dk) t.owner = kPlayerId, t.security = t.safe ? 0 : 3;
     g_bank.cash = 1e6, g_bank.cred = 9000, g_bank.lifetime = 9900;
     for (int r = 0; r < 4; ++r) for (int n = 0; n < node::Count; ++n) if (!g_board[n]) buyNode(node::Id(n));
     for (int i = 0; i < 20; ++i) hire(1);
     updateDistricts(false);
-    const int ti = turfNamed("Marina");
+    const int ti = turfNamed("Cottonmouth Shacks");
     go(g_turfs[size_t(ti)].center);
     for (int k = 0; k < kPieceCount; ++k) ME().h = float(k) * 0.5f, buyPiece(size_t(ti), k);
     for (int i = 0; i < 40; ++i) add(KPed, vec(ME().pos.x + rf(-30, 30), ME().pos.y + rf(-30, 30), 10), 0);
@@ -981,7 +1078,1063 @@ static void sPerf() {
     measure("big fight with backup", 40);
 }
 
+// Your gang's name, tag, cars and paint, the repair bay, the ranks in the crew and their jobs.
+static void typeText(const char* s) {  // past the keyboard layout
+    g_typing.text = s;
+    onKey(VK_RETURN, 0, 0, FALSE, FALSE, FALSE, FALSE);
+}
+static std::map<uint64_t, std::string> g_painted;
+static void sGang() {
+    run(8);
+    calmDown();
+    g_bank.cash = 200000, g_bank.cred = g_bank.lifetime = 3000;
+    const int ti = turfNamed("Cottonmouth Shacks");
+    Turf& t = g_turfs[size_t(ti)];
+    conquer(ti), calmDown();
+    // the name, typed
+    CHECK(tidy("  a|b  c=\"d\" ", 24) == "ab cd" && tidy("abcdef", 4) == "abcd");
+    g_menuOpen = true, g_page = PageGang, g_sel = -1;
+    renameGang();
+    CHECK(g_typing.on);
+    const int sel = g_sel;
+    onKey(VK_DOWN, 0, 0, FALSE, FALSE, FALSE, FALSE);  // keys don't move the menu meanwhile
+    run(0.2);
+    CHECK(g_typing.on && g_page == PageGang && (sel < 0 || g_sel == sel));
+    shot(L"typing");
+    onKey(VK_TAB, 0, 0, FALSE, FALSE, FALSE, FALSE);
+    CHECK(!g_typing.text.empty());
+    typeText("Neon Saints"), run(0.2);
+    CHECK(!g_typing.on && g_cfg.playerGang == "Neon Saints" && gangTag() == "NS");
+    CHECK(iniString(g_dir + L"\\TurfWar.ini", L"player", L"name", "") == "Neon Saints");
+    renameTag(), typeText("NSX"), run(0.2);
+    CHECK(gangTag() == "NSX");
+    renameTag(), onKey(VK_ESCAPE, 0, 0, FALSE, FALSE, FALSE, FALSE), run(0.2);
+    CHECK(gangTag() == "NSX" && !g_typing.on);
+    g_menuOpen = false;
+    // a crew member's name, kept with their own face
+    Recruit* r = follower(0);
+    CHECK(r != nullptr);
+    if (!r) return;
+    const int id = r->id;
+    const std::string model = r->model;
+    renameMember(id), g_menuOpen = true, typeText(isWoman(model) ? "Carlos" : "Carmen");
+    g_menuOpen = false;
+    loadRoster(), run(1);
+    CHECK(recruitById(id) && recruitById(id)->model == model && recruitById(id)->name == (isWoman(model) ? "Carlos" : "Carmen"));
+    // the gang's cars and their paint
+    paint::g_state = paint::Ready;
+    paint::put = [](const Vehicle& v, const PaintColour& c) { g_painted[v.a] = c.key; return true; };
+    paint::hasIt = [](const Vehicle& v, const PaintColour& c) { return g_painted[v.a] == c.key; };
+    g_cfg.paint = 3;
+    grantNode(node::CrewRide), grantNode(node::Garage);
+    int granger = -1, other = -1;
+    for (int i = 0; i < kCarCount; ++i) {
+        if (!strcmp(kCars[i].model, "granger")) granger = i;
+        else if (other < 0 && canHave(i)) other = i;
+    }
+    CHECK(gangCar() == -1);
+    pickGangCar(other), pickGangCar(granger);
+    CHECK(gangCar() == other && gangCar(1) == granger);
+    pickGangCar(granger);
+    CHECK(gangCar() == granger && gangCar(1) == other);
+    g_gangCars.clear(), loadGangCars();
+    CHECK(gangCar() == granger && g_gangCars.size() == 2);
+    go(t.center);
+    callRide(granger), run(8);
+    CHECK(g_ride.valid() && g_painted[g_ride.a] == "pink" && inGangColours());
+    // a car of your own: cred once, free ever after
+    const double had = g_bank.cash;
+    const int credHad = g_bank.cred;
+    makeCarOurs(granger), makeCarOurs(granger);
+    CHECK(ownCar(granger) && g_bank.cred == credHad - ownCred(granger) && ridePrice(granger) == 0 && ridePrice(other) > 0);
+    g_ownCars.clear(), loadGangCars();
+    CHECK(ownCar(granger));
+    g_rideAt = 0, callRide(granger), run(4);
+    CHECK(g_bank.cash >= had && g_ride.valid());
+    W[g_ride.a].hp = 0, run(1);
+    CHECK(!g_ride.valid() && g_rideAt > now() + 300000);
+    g_rideAt = 0;
+    g_menuOpen = true;
+    for (int page : {PageGang, PageGangCars, PagePaint}) g_page = page, g_sel = -1, run(0.2), shot((L"gang" + std::to_wstring(page)).c_str());
+    g_menuOpen = false;
+    pickGangCar(granger), pickGangCar(other);  // off, and the other one first: off as well
+    CHECK(g_gangCars.empty() && gangCar() == -1);
+    // the repair bay: next to any racket, once, and not one of the base pieces
+    buyPiece(size_t(ti), kBayPiece);
+    CHECK(!bayOf(t));  // not on the board yet
+    grantNode(node::RepairBay);
+    const int pieces = piecesPlaced(t);
+    buyPiece(size_t(ti), kBayPiece), run(1);
+    CHECK(bayOf(t) && piecesPlaced(t) == pieces);
+    const double cash = g_bank.cash;
+    buyPiece(size_t(ti), kBayPiece);
+    CHECK(g_bank.cash == cash);
+    if (const Piece* bay = bayOf(t)) {
+        const Vector3 by = vec(bay->pos.x + 4, bay->pos.y, bay->pos.z);
+        const uint64_t car = add(KCar, by, 0);
+        W[car].engine = 200, W[car].body = 300;
+        run(1);
+        CHECK(W[car].engine < 250);  // nobody in it
+        ME().car = car, ME().seat = -1, ME().pos = by, run(1);
+        CHECK(W[car].engine > 999 && W[car].body > 999);
+        g_menuOpen = true, g_page = PageTurf, g_sel = -1, run(0.2);
+        for (int i = 0; i < 5; ++i) g_keyDown = true, run(0.1);
+        shot(L"turf-bay"), g_menuOpen = false;
+        W[car].pos = vec(by.x + 30, by.y, by.z), W[car].engine = 200, run(5);
+        CHECK(W[car].engine < 250);
+        leaveCar(ME());
+    }
+    saveBuilds(), loadBuilds();
+    CHECK(bayOf(t) != nullptr);
+    // tags
+    go(t.center);
+    const float before = turfRate(t);
+    startTag(ti), run(1);
+    ME().pos.x += 5, run(1);
+    CHECK(!t.tagged && g_spray.turf < 0);  // walked off
+    startTag(ti), run(3), shot(L"spraying"), run(4);
+    CHECK(t.tagged && t.tagLeft == 0.f && turfRate(t) > before);
+    run(0.5), shot(L"tag");
+    int rival = -1;
+    for (size_t i = 0; i < g_turfs.size(); ++i) if (!mine(g_turfs[i]) && gangById(g_turfs[i].owner) && !g_turfs[i].safe) rival = int(i);
+    Turf& rt = g_turfs[size_t(rival)];
+    g_standing[rt.owner] = 50, calmDown();
+    go(vec(rt.center.x + rt.radius - 3, rt.center.y, 10));
+    const int cred = g_bank.cred, full = expectedForce(*gangById(rt.owner));
+    startTag(rival), run(7);
+    CHECK(rt.tagged && g_bank.cred > cred && withTag(rt, full) < full);
+    if (g_war.on) endWar(false, "sim");
+    calmDown();
+    saveTags();
+    for (Turf& x : g_turfs) x.tagged = false;
+    loadTags();
+    CHECK(t.tagged && rt.tagged && rt.tagLeft > 1700.f);
+    go(vec(5000, 5000, 10)), run(kTagLife + 10);
+    CHECK(!rt.tagged && t.tagged);
+    if (g_war.on) endWar(false, "sim");
+    calmDown();
+    // the ranks
+    go(t.center), run(3);
+    r = recruitById(id);
+    const int health = memberHealth(*r), wage = memberWage(*r), guard = guardPower(t.name, nullptr);
+    r->rank = 0, r->wars = r->kills = 0, r->loyalty = 0;
+    giveRank(id);
+    CHECK(recruitById(id)->rank == 0);
+    while (g_roster.size() < 12) { Recruit x = *recruitById(id); x.id = 900 + int(g_roster.size()), x.post = "reserve", x.hospital = 0, x.job = -1; g_roster.push_back(x); }
+    r = recruitById(id);
+    r->wars = 60, r->kills = 300, r->loyalty = 900, r->tier = 2;
+    g_bank.cash = 200000;
+    CHECK(readyForRank(*r) && peopleReady() >= 1);
+    g_memberId = id, g_menuOpen = true, g_page = PageMember, g_sel = -1, run(0.2), shot(L"member-rank"), g_menuOpen = false;
+    for (int i = 0; i < 5; ++i) giveRank(id);
+    r = recruitById(id);
+    CHECK(r->rank == RankUnderboss && g_underboss && memberHealth(*r) > health && memberWage(*r) > wage);
+    giveRank(id);
+    CHECK(r->rank == RankUnderboss);
+    CHECK(memberTitle(*r).find("Underboss") == 0);
+    for (Recruit& x : g_roster) if (x.id >= 900) { x.wars = 60, x.kills = 300, x.loyalty = 900; for (int i = 0; i < 5; ++i) giveRank(x.id); }
+    CHECK(seatsTaken(RankUnderboss) == 1 && seatsTaken(RankCaptain) == 2 && seatsTaken(RankLieutenant) == 3 && seatsTaken(RankSergeant) == 4);
+    saveRoster(), loadRoster();
+    r = recruitById(id);
+    CHECK(r->rank == RankUnderboss);
+    takeRank(id);
+    CHECK(recruitById(id)->rank == RankCaptain && !g_underboss);
+    setPost(id, t.name), run(2);
+    CHECK(guardPower(t.name, nullptr) > guard && leaderIncome(t) > 0.15f);
+    t.stash = 50;
+    for (int i = 0; i < 5; ++i) captainMinute();
+    CHECK(t.stash < 1.f);
+    // jobs: every mood, good and bad
+    setPost(id, "reserve"), run(2);
+    for (Recruit& x : g_roster) if (x.id != id && x.id >= 900) x.rank = 0;
+    g_menuOpen = true, g_page = PageJobs, g_sel = -1, run(0.2), shot(L"jobs"), g_menuOpen = false;
+    const size_t people = g_roster.size();
+    int calls = 0, paid = 0, hurt = 0;
+    for (int n = 0; n < 24; ++n) {
+        for (Recruit& x : g_roster) x.hospital = 0, x.rest = 0;
+        g_bank.cash = 100000;
+        calmDown(), startJob(id, n % kJobCount);
+        CHECK(recruitById(id)->job == n % kJobCount && jobCrew(id).size() == 2);
+        setPost(id, "follow");
+        CHECK(recruitById(id)->post == "reserve");
+        if (n == 1) saveRoster(), loadRoster();
+        CHECK(recruitById(id)->job == n % kJobCount);
+        double was = 0;
+        for (int s = 0; s < 2000 && recruitById(id) && recruitById(id)->job >= 0; ++s) {
+            if (g_call == id) {
+                ++calls;
+                if (n == 2) g_menuOpen = true, g_page = PageMain, g_sel = -1, run(0.2), shot(L"phone"), g_menuOpen = false;
+                if (n % 4) answerCall(n % 4 == 1);
+                else g_callUntil = 0;
+            }
+            was = g_bank.cash;
+            run(1);
+        }
+        paid += g_bank.cash > was + 100;
+        for (const Recruit& x : g_roster) hurt += x.hospital > 0;
+        CHECK(recruitById(id)->job < 0 && recruitById(id)->rest > 0 && jobsRunning() == 0);
+    }
+    printf("  jobs: %d calls, %d paid, %d people hurt\n", calls, paid, hurt);
+    CHECK(calls >= 20 && paid > 8 && hurt > 0 && g_roster.size() == people);
+    // the leader leaves halfway: the others come home
+    for (Recruit& x : g_roster) x.hospital = 0, x.rest = 0;
+    startJob(id, 0);
+    g_roster.erase(std::remove_if(g_roster.begin(), g_roster.end(), [&](const Recruit& x) { return x.id == id; }), g_roster.end());
+    run(3);
+    CHECK(std::none_of(g_roster.begin(), g_roster.end(), [](const Recruit& x) { return x.job >= 0; }));
+    // no money: the stashes first, nobody leaves in a fight, and only after five minutes
+    calmDown(), go(vec(5000, 5000, 10));
+    for (Recruit& x : g_roster) x.post = "follow", x.hospital = 0, x.loyalty = 100, x.rank = 0;
+    const size_t crewNow = g_roster.size();
+    g_bank.cash = 0;
+    for (Turf& x : g_turfs) if (mine(x)) x.stash = 100;
+    for (int i = 0; i < 70 && g_bank.cash == 0; ++i) economyTick(1, -1);
+    for (int i = 0; i < 60; ++i) economyTick(1, -1);
+    CHECK(g_roster.size() == crewNow);
+    g_war.on = true;
+    for (int i = 0; i < 600; ++i) { g_bank.cash = 0; for (Turf& x : g_turfs) x.stash = 0; economyTick(1, -1); }
+    g_war.on = false;
+    CHECK(g_roster.size() == crewNow);
+    for (int i = 0; i < 180; ++i) { g_bank.cash = 0; for (Turf& x : g_turfs) x.stash = 0; economyTick(1, -1); }
+    CHECK(g_roster.size() == crewNow);
+    for (int i = 0; i < 180; ++i) { g_bank.cash = 0; for (Turf& x : g_turfs) x.stash = 0; economyTick(1, -1); }
+    CHECK(g_roster.size() == crewNow && std::any_of(g_roster.begin(), g_roster.end(), [](const Recruit& x) { return x.post == "reserve"; }));
+    for (Recruit& x : g_roster) x.post = "reserve";
+    g_bank.cash = 10000, run(3);
+    // the showroom
+    calmDown(), go(vec(5000, 5000, 10));
+    const size_t ents = W.size();
+    showCar(0), run(3);
+    CHECK(g_show.car.valid());
+    g_show.play = true, run(30), shot(L"showroom");
+    CHECK(g_show.index > 3);
+    g_menuOpen = true, g_page = PageShow, g_sel = -1, run(0.2), g_menuOpen = false;
+    g_show.play = false, run(3), closeShow(), run(1);
+    CHECK(g_show.index < 0 && W.size() <= ents + 1);
+}
+
+// Roots, runners and the trade.
+// The real buildings of a turf: their icons near you, guards at their doors, the right building for a racket, the runner.
+// ---- Talking to the people at the shops (shopkeep.h) -------------------------------------------------------------------
+namespace fakewords {  // the game's text table, as labels.h sees it
+void* vt[2];
+labels::Entry entry;
+void lock(void*) {}
+void unlock(void*) {}
+labels::Entry* find(uint64_t*, uint32_t, bool, void*) { return &entry; }
+void words() {}
+void ready() {
+    vt[1] = reinterpret_cast<void*>(&words);
+    entry.vtable = vt, entry.words = "the game's";
+    labels::g_game.lock = lock, labels::g_game.unlock = unlock, labels::g_game.find = find, labels::g_game.getWords = vt[1];
+    labels::g_game.textLock = &entry;
+    labels::g_state = labels::State::Ready;
+}
+}  // namespace fakewords
+static Ped g_keeper;
+static std::map<int, std::string> g_promptSaid;
+static bool promptWordsTo(int id, const std::string& w) { g_promptSaid[id] = w; return true; }
+static std::vector<Ped> keeperNear(float) { return exists(g_keeper) ? std::vector<Ped>{g_keeper} : std::vector<Ped>{}; }
+static void press(const char* control) { g_ctrl = joaat(control), run(0.1); }
+static void sShops() {
+    run(4);
+    calmDown();
+    fakewords::ready();
+    shop::g_people = keeperNear;
+    const int ti = turfNamed("Arrow Stop");
+    Turf& t = g_turfs[size_t(ti)];
+    CHECK(!mine(t) && gangById(t.owner) != nullptr);
+    int si = -1;
+    for (size_t i = 0; i < t.spots.size() && si < 0; ++i) if (t.spots[i].paying) si = int(i);
+    CHECK(si >= 0);
+    if (si < 0) return;
+    Spot& s = t.spots[size_t(si)];
+    for (Turf& o : g_turfs) if (!mine(o) && &o != &t && dist2d(o.center, t.center) < 300.f) o.owner = kPlayerId;  // no sentries about
+    g_keeper.a = add(KPed, vec(s.pos.x + 1.f, s.pos.y, 10.f), 0.f), g_keeper.b = 7;
+    go(vec(s.pos.x + 2.5f, s.pos.y, 10.f)), run(1), calmDown();
+    CHECK(turfAt(coords(me())) == ti);
+    run(1);
+    printf("  prompt %d on the keeper at %s on %s (%s)\n", shop::g_prompt, shop::shopName(s).c_str(), t.name.c_str(), t.owner.c_str());
+    CHECK(shop::g_prompt != 0 && shop::g_on == g_keeper && shop::g_onSpot == si);
+    // pressed: the game's list, with words of ours
+    g_talkDone = true, run(0.3), g_talkDone = false, run(0.5);
+    printf("  list open %d, %d rows, first \"%s\"\n", int(shop::g_list.open), g_listRows, labels::g_words[0].text.c_str());
+    CHECK(shop::g_list.open && g_listRows == 4 && labels::g_words[0].text == "Who runs this street?" && std::string(fakewords::entry.words) == "Never mind");
+    press("INPUT_GAME_MENU_ACCEPT");  // who runs it
+    CHECK(!shop::g_list.open && g_listClosed >= 1 && !labels::g_words[0].ours);
+    CHECK(!g_speech.empty() && g_speech.back().ped == g_keeper);
+    if (!g_speech.empty()) printf("  says: %s\n", g_speech.back().text.c_str());
+    // they say no
+    shop::g_roll = [] { return 1.f; };
+    g_talkDone = true, run(0.3), g_talkDone = false, run(0.5);
+    press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_ACCEPT");
+    CHECK(!s.won && s.refusedUntil > now());
+    // and yes, once they'll listen again
+    s.refusedUntil = 0;
+    shop::g_roll = [] { return 0.f; };
+    g_talkDone = true, run(0.3), g_talkDone = false, run(0.5);
+    press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_ACCEPT");
+    CHECK(s.won && shop::wonAt(t) == 1 && withShops(t, 10) == 9 && withShops(t, 1) == 1);
+    if (!g_speech.empty()) printf("  says: %s\n", g_speech.back().text.c_str());
+    g_talkDone = true, run(0.3), g_talkDone = false, run(0.5);
+    CHECK(g_listRows == 3);  // nothing more to offer them
+    press("INPUT_GAME_MENU_CANCEL");
+    CHECK(!shop::g_list.open);
+    g_menuOpen = true, g_page = PageTurf, g_sel = -1, run(0.2), shot(L"shops-turf");
+    g_menuOpen = false;
+    // kept
+    s.won = false, loadShops();
+    CHECK(s.won);
+    // walking off closes the list
+    g_talkDone = true, run(0.3), g_talkDone = false, run(0.5);
+    CHECK(shop::g_list.open);
+    go(vec(s.pos.x + 30.f, s.pos.y, 10.f)), run(0.5);
+    CHECK(!shop::g_list.open && shop::g_prompt == 0);
+    // the turf changes hands: over
+    conquer(ti), calmDown();
+    CHECK(mine(t) && shop::wonAt(t) == 0);
+    s.won = false, loadShops();
+    CHECK(!s.won);
+    // on your own turf: how business is
+    go(vec(s.pos.x + 2.5f, s.pos.y, 10.f)), run(1), calmDown(), run(1);
+    g_talkDone = true, run(0.3), g_talkDone = false, run(0.5);
+    CHECK(shop::g_list.open && g_listRows == 4);  // how's business, seen anything, anything you need, never mind
+    press("INPUT_GAME_MENU_ACCEPT");
+    CHECK(!g_speech.empty() && g_speech.back().text.find("a minute") != std::string::npos);
+    if (!g_speech.empty()) printf("  says: %s\n", g_speech.back().text.c_str());
+    // the game's prompts in our words: one per choice, on the person you face (shop staff are the game's own people)
+    labels::g_promptWords = promptWordsTo;
+    shop::g_people = [](float) { return std::vector<Ped>{}; };
+    shop::g_facing = [] { return g_keeper; };
+    go(vec(s.pos.x + 30.f, s.pos.y, 10.f)), run(1);
+    go(vec(s.pos.x + 2.5f, s.pos.y, 10.f)), run(1), calmDown(), run(1);
+    auto words = [] {
+        std::string w;
+        for (const shop::Option& o : shop::g_opts) w += (w.empty() ? "" : " | ") + g_promptSaid[o.id];
+        return w;
+    };
+    printf("  own turf, prompts: %s\n", words().c_str());
+    CHECK(shop::g_opts.size() == 1 && words() == "Talk business" && shop::g_on == g_keeper);  // three things to say: the list
+    g_talkPressed = shop::g_opts[0].id, run(0.3), g_talkPressed = 0, run(0.5);
+    CHECK(shop::g_list.open && shop::g_list.rows.size() == 4);
+    printf("  list: %s, %zu rows\n", shop::g_list.title.c_str(), shop::g_list.rows.size());
+    press("INPUT_GAME_MENU_ACCEPT");
+    CHECK(!shop::g_list.open && !g_speech.empty() && g_speech.back().text.find("a minute") != std::string::npos);
+    CHECK(shop::g_opts.size() == 1);  // up again for the next question
+    // anything you need? they ask, you pay, the street earns more for an hour
+    g_bank.cash = 5000;
+    const float before = turfRate(t);
+    double cashBefore = 0;
+    g_talkPressed = shop::g_opts[0].id, run(0.3), g_talkPressed = 0, run(0.5);
+    press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_ACCEPT");
+    printf("  they need: %s\n", g_speech.empty() ? "-" : g_speech.back().text.c_str());
+    CHECK(s.askFor >= 50 && !shop::g_list.open);
+    const int asked = s.askFor;
+    g_talkPressed = shop::g_opts[0].id, run(0.3), g_talkPressed = 0, run(0.5);
+    CHECK(shop::g_list.open && shop::g_list.rows.size() == 4 && shop::g_list.rows[2] == shop::Pay);
+    cashBefore = g_bank.cash;
+    press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_ACCEPT");
+    printf("  paid %d: %.1f -> %.1f a minute\n", asked, before, turfRate(t));
+    CHECK(g_bank.cash <= cashBefore - asked + 5 && s.askFor == 0 && t.goodwillUntil > now() && turfRate(t) > before * 1.05f);
+    printf("  then: %s\n", words().c_str());
+    CHECK(words() == "How's business? | Seen anything?");  // nothing more they need, this hour: two, side by side
+    t.owner = g_gangs[0].id, saveOwner(t), calmDown(), run(1);
+    printf("  rival turf, prompts: %s\n", words().c_str());
+    CHECK(words() == "Who runs this street? | We'll protect you now");
+    shop::g_roll = [] { return 0.f; };
+    g_talkPressed = shop::g_opts[1].id, run(0.3), g_talkPressed = 0, run(0.5);
+    printf("  after yes: %s\n", words().c_str());
+    CHECK(s.won && words() == "Who runs this street? | Seen anything?");
+    // one prompt per person (larp 0.7.0-hotfix1): ours opens the list
+    g_talkOnePer = true;
+    go(vec(s.pos.x + 30.f, s.pos.y, 10.f)), run(1);
+    go(vec(s.pos.x + 2.5f, s.pos.y, 10.f)), run(1), calmDown(), run(1);
+    printf("  one per person: %s\n", words().c_str());
+    CHECK(shop::g_onePer && shop::g_opts.size() == 1 && words() == "Talk business");
+    g_talkPressed = shop::g_opts[0].id, run(0.3), g_talkPressed = 0, run(0.5);
+    printf("  list open %d, %zu rows, %zu prompts\n", int(shop::g_list.open), shop::g_list.rows.size(), shop::g_opts.size());
+    CHECK(shop::g_list.open && shop::g_list.rows.size() == 3);
+    press("INPUT_GAME_MENU_ACCEPT");
+    printf("  then: %s; said %s\n", words().c_str(), g_speech.empty() ? "-" : g_speech.back().text.c_str());
+    CHECK(shop::g_opts.size() == 1 && words() == "Talk business" && !g_speech.empty() && g_speech.back().text.find("Come for this street") != std::string::npos);
+    g_talkOnePer = false, shop::g_onePer = false;
+    // the words don't take: the game's one prompt again, and the list
+    labels::g_promptWords = [](int, const std::string&) { return false; };
+    t.owner = g_gangs[1].id, saveOwner(t), calmDown(), run(1);
+    CHECK(shop::g_opts.size() == 1 && shop::g_opts[0].c == shop::Bye);
+    // and no text labels to lend either (as in larp 0.7.0-hotfix1): a list of ours, drawn like the game's
+    labels::g_state = labels::State::Off;
+    const int opened = g_listOpen;
+    g_talkDone = true, run(0.3), g_talkDone = false, run(0.5);
+    printf("  drawn list: open %d, drawn %d, %zu rows, title %s\n", int(shop::g_list.open), int(shop::g_list.drawn), shop::g_list.rows.size(), shop::g_list.title.c_str());
+    CHECK(shop::g_list.open && shop::g_list.drawn && g_listOpen == opened && shop::g_list.rows.size() == 4);
+    press("INPUT_GAME_MENU_DOWN"), run(0.2), shot(L"shops-list");
+    press("INPUT_GAME_MENU_ACCEPT");
+    CHECK(!shop::g_list.open && !g_speech.empty() && g_speech.back().ped == g_keeper);
+    if (!g_speech.empty()) printf("  says: %s\n", g_speech.back().text.c_str());
+    labels::g_state = labels::State::Ready;
+    labels::g_promptWords = nullptr, shop::g_noWords = false;
+    shop::g_facing = nullptr;
+    shop::g_people = passersBy;
+}
+
+// ---- Talking to everybody else through the game's prompts: your crew, a rival's people, a cop, a fence, a favour ----------
+static Ped g_faced;
+static std::string promptWords() {
+    std::string w;
+    for (const shop::Option& o : shop::g_opts) w += (w.empty() ? "" : " | ") + g_promptSaid[o.id];
+    return w;
+}
+static void pressPrompt(size_t i = 0) {
+    if (i < shop::g_opts.size()) g_talkPressed = shop::g_opts[i].id;
+    run(0.3), g_talkPressed = 0, run(0.5);
+}
+static void pick(int row) {  // in the open list, from the top
+    for (int i = 0; i < row; ++i) press("INPUT_GAME_MENU_DOWN");
+    if (shop::g_list.at != row) printf("  !! list at %d, open %d, not %d\n", shop::g_list.at, int(shop::g_list.open), row);
+    press("INPUT_GAME_MENU_ACCEPT");
+}
+static void faceNew(const Ped& p) {  // walk off and up to P, facing them
+    g_faced = Ped{};
+    const Vector3 at = ME().pos;
+    go(vec(at.x + 40.f, at.y, at.z)), run(0.6);
+    W[p.a].pos = vec(at.x + 1.5f, at.y, at.z);
+    go(at), g_faced = p, run(1.2);
+}
+static void sTalk() {
+    run(4);
+    calmDown();
+    fakewords::ready();
+    labels::g_promptWords = promptWordsTo;
+    shop::g_people = [](float) { return std::vector<Ped>{}; };
+    shop::g_facing = [] { return g_faced; };
+    g_bank.cash = 50000;
+    int ti = -1;
+    for (size_t i = 0; i < g_turfs.size() && ti < 0; ++i)
+        if (mine(g_turfs[i]) && !g_turfs[i].safe && !g_turfs[i].spots.empty()) ti = int(i);
+    CHECK(ti >= 0);
+    if (ti < 0) return;
+    Turf& t = g_turfs[size_t(ti)];
+    go(t.center), calmDown(), run(1);
+    // your crew: orders
+    Recruit* r = follower(0);
+    CHECK(r != nullptr);
+    if (r) {
+        const int rid = r->id;
+        Ped cp;
+        for (const CrewMember& c : g_crew) if (c.rid == rid) cp = c.ped;
+        faceNew(cp);
+        printf("  crew: %s (kind %d)\n", promptWords().c_str(), int(shop::g_kind));
+        CHECK(shop::g_kind == shop::KCrew && promptWords() == "Orders");
+        pressPrompt();
+        printf("  crew list: %s, %zu rows\n", shop::g_list.title.c_str(), shop::g_list.rows.size());
+        CHECK(shop::g_list.open && shop::g_list.rows[0] == shop::Status && shop::g_list.rows[1] == shop::GuardHere);
+        pick(0);
+        printf("  says: %s\n", g_speech.empty() ? "-" : g_speech.back().text.c_str());
+        CHECK(!g_speech.empty() && g_speech.back().text.find("Level") != std::string::npos);
+        pressPrompt(), pick(1);
+        CHECK(recruitById(rid) && recruitById(rid)->post == t.name);
+        setPost(rid, "follow"), ensureFollowers(), run(3);
+    }
+    // a hand for a racket of yours: somebody at a building that suits it works for it
+    {
+        int k = -1, si = -1;
+        for (int kind = 0; kind < racket::Count && k < 0; ++kind)
+            for (size_t i = 0; i < t.spots.size() && k < 0; ++i)
+                if ((t.spots[i].paying) && !suitsAs(t.spots[i], kind).empty()) k = kind, si = int(i);
+        printf("  hire: racket %d at spot %d\n", k, si);
+        if (k >= 0) {
+            const RacketSlot was = t.rackets[1];
+            t.rackets[1] = RacketSlot{}, t.rackets[1].kind = k;
+            Spot& s = t.spots[size_t(si)];
+            const Ped keeper{add(KPed, vec(s.pos.x + 1.f, s.pos.y, 10.f), 0.f), 7};
+            go(vec(s.pos.x + 2.5f, s.pos.y, 10.f)), calmDown();
+            faceNew(keeper);
+            CHECK(shop::g_kind == shop::KShop && promptWords() == "Talk business");
+            pressPrompt();
+            CHECK(shop::g_list.open && shop::g_list.rows.size() == 5 && shop::g_list.rows[3] == shop::Hire);
+            printf("  row: %s\n", shop::g_list.words.size() > 3 ? shop::g_list.words[3].c_str() : "-");
+            CHECK(!rightBuilding(t, k));
+            pick(3);
+            CHECK(s.hired && rightBuilding(t, k));
+            s.hired = false, loadShops();
+            CHECK(s.hired);
+            t.rackets[1] = was;
+        }
+    }
+    // a cop, where you have something to lose
+    {
+        const Ped cop{add(KPed, vec(t.center.x + 3.f, t.center.y, 10.f), 0.f), 7};
+        g_relGroup[cop.a] = joaat("COP");
+        go(t.center), calmDown();
+        const int d = districtAt(t.center);
+        CHECK(d >= 0);
+        if (d >= 0) {
+            g_districts[size_t(d)].heat = 50.f;
+            faceNew(cop);
+            printf("  cop: %s\n", promptWords().c_str());
+            CHECK(shop::g_kind == shop::KCop && promptWords() == "Make this go away | Anything I should know?");
+            const double cash = g_bank.cash;
+            pressPrompt(1);
+            printf("  says: %s\n", g_speech.empty() ? "-" : g_speech.back().text.c_str());
+            pressPrompt(0);
+            printf("  heat %.0f, paid %.0f\n", g_districts[size_t(d)].heat, cash - g_bank.cash);
+            CHECK(g_districts[size_t(d)].heat <= 16.f && g_bank.cash < cash);
+        }
+        deleteEntity(cop);
+    }
+    // a fence on a turf of yours
+    for (size_t fi = 0; fi < g_turfs.size(); ++fi) {
+        Turf& ft = g_turfs[fi];
+        int si = -1;
+        for (size_t i = 0; i < ft.spots.size() && si < 0; ++i) if (mainKind(ft.spots[i]) == "fence") si = int(i);
+        if (si < 0) continue;
+        if (!mine(ft)) conquer(int(fi)), calmDown();
+        const Spot& s = ft.spots[size_t(si)];
+        const Ped fence{add(KPed, vec(s.pos.x + 1.f, s.pos.y, 10.f), 0.f), 7};
+        go(vec(s.pos.x + 2.5f, s.pos.y, 10.f)), calmDown();
+        faceNew(fence);
+        printf("  fence on %s: %s\n", ft.name.c_str(), promptWords().c_str());
+        CHECK(shop::g_kind == shop::KFence && promptWords() == "What's moving? | Keep it between us");
+        if (ft.district >= 0) g_districts[size_t(ft.district)].heat = 30.f;
+        pressPrompt(1);
+        CHECK(ft.district < 0 || g_districts[size_t(ft.district)].heat <= 20.5f);
+        printf("  then: %s\n", promptWords().c_str());
+        CHECK(promptWords() == "What's moving?");
+        deleteEntity(fence);
+        break;
+    }
+    // a rival's people on their street
+    {
+        int ri = -1;
+        for (size_t i = 0; i < g_turfs.size() && ri < 0; ++i)
+            if (!mine(g_turfs[i]) && !g_turfs[i].safe && gangById(g_turfs[i].owner) && !warWait(int(i))) ri = int(i);
+        CHECK(ri >= 0);
+        if (ri >= 0) {
+            Turf& rt = g_turfs[size_t(ri)];
+            go(rt.center), calmDown();
+            for (int i = 0; i < 30 && g_sentries.empty(); ++i) run(0.5);
+            printf("  sentries on %s: %zu\n", rt.name.c_str(), g_sentries.size());
+            CHECK(!g_sentries.empty());
+            if (!g_sentries.empty()) {
+                faceNew(g_sentries[0]);
+                printf("  sentry: %s\n", promptWords().c_str());
+                CHECK(shop::g_kind == shop::KSentry && promptWords() == "Have a word");
+                pressPrompt(), pick(0);
+                printf("  says: %s\n", g_speech.empty() ? "-" : g_speech.back().text.c_str());
+                shop::g_roll = [] { return 0.f; };
+                pressPrompt(), pick(1);
+                CHECK(g_sentries.empty() && rt.scaredUntil > now() && !g_war.on);
+                for (int i = 0; i < 10; ++i) run(0.5);
+                CHECK(g_sentries.empty());  // none while they're scared
+                rt.scaredUntil = 0;
+                for (int i = 0; i < 30 && g_sentries.empty(); ++i) run(0.5);
+                if (!g_sentries.empty()) {
+                    shop::g_roll = [] { return 1.f; };
+                    faceNew(g_sentries[0]);
+                    pressPrompt(), pick(1);
+                    printf("  not scared: war %d\n", int(g_war.on));
+                    CHECK(g_war.on && g_war.turf == ri);
+                    endWar(false, "test");
+                }
+            }
+        }
+    }
+    // a favour: the answers in the game's list
+    {
+        const int d = districtAt(t.center);
+        const Ped asks{add(KPed, vec(t.center.x + 3.f, t.center.y, 10.f), 0.f), 7};
+        if (d >= 0 && !g_districts[size_t(d)].boss) conquerDistrict(g_districts[size_t(d)].name), calmDown();  // favours are asked where you run things
+        go(t.center), calmDown();
+        g_favour = Favour{};
+        g_favour.on = true, g_favour.kind = 0, g_favour.district = d, g_favour.ped = asks, g_favour.name = "Dre Pike", g_favour.until = now() + 600000;
+        faceNew(asks);
+        printf("  favour: %s\n", promptWords().c_str());
+        CHECK(shop::g_kind == shop::KFavour && promptWords() == "What do you need?");
+        pressPrompt();
+        printf("  favour list: %s, %zu rows, %s\n", shop::g_list.title.c_str(), shop::g_list.rows.size(), shop::g_list.words.empty() ? "-" : shop::g_list.words[0].c_str());
+        CHECK(shop::g_list.open && shop::g_list.rows.size() == 3 && shop::g_list.rows[2] == shop::Refuse);
+        const double cash = g_bank.cash;
+        pick(0);
+        CHECK(!g_favour.on && g_bank.cash < cash);
+    }
+    shop::g_roll = [] { return frand(0.f, 1.f); };
+    labels::g_promptWords = nullptr;
+    shop::g_facing = nullptr;
+    shop::g_people = passersBy;
+}
+
+// ---- Holding up the game's shops (robbery.h) ---------------------------------------------------------------------------------
+static int64_t g_simWallet = 100;
+static uint32_t g_simSite = 0;
+static Vector3 g_simSiteAt{};
+static void sRob() {
+    run(4);
+    calmDown();
+    rob::g_wallet = [] { return g_simWallet; };
+    rob::g_siteNear = [](const Vector3& at) { return dist2d(at, g_simSiteAt) < 30.f ? g_simSite : 0u; };
+    int ri = -1;
+    for (size_t i = 0; i < g_turfs.size() && ri < 0; ++i)
+        if (!mine(g_turfs[i]) && !g_turfs[i].safe && gangById(g_turfs[i].owner) && !g_turfs[i].spots.empty()) ri = int(i);
+    CHECK(ri >= 0);
+    if (ri < 0) return;
+    Turf& rt = g_turfs[size_t(ri)];
+    const Gang* g = gangById(rt.owner);
+    g_simSiteAt = rt.spots[0].pos, g_simSite = 0x8D4614B5u;
+    go(vec(g_simSiteAt.x + 3.f, g_simSiteAt.y, 10.f)), calmDown(), run(1);
+    // cash up, but not armed and not wanted: shopping, or a sale
+    g_armed = 0, g_stars = 0, g_simWallet += 120, run(1.5);
+    CHECK(rt.scaredUntil < now());
+    // a hold-up, with none of their lookouts about
+    dropSentries(), g_sentryNext = now() + 600000;
+    const int cred = g_bank.cred, was = standing(g->id);
+    g_armed = 1, g_simWallet += 340, run(1.5);
+    printf("  held up %s: scared %d, cred %d -> %d, standing %d -> %d\n", rt.name.c_str(), int(rt.scaredUntil > now()), cred, g_bank.cred, was,
+           standing(g->id));
+    CHECK(rt.scaredUntil > now() && g_bank.cred > cred && standing(g->id) < was);
+    // the same shop again, too soon: nothing
+    const int cred2 = g_bank.cred;
+    g_simWallet += 200, run(1.5);
+    CHECK(g_bank.cred == cred2);
+    // another shop of theirs, with their lookouts out front: they open fire, the war for the turf
+    g_armed = 0, rt.scaredUntil = 0, g_simSite = 0x1D2C3B4Au, g_sentryNext = 0, run(6);
+    const bool posted = g_sentryTurf == ri && !g_sentries.empty();
+    g_armed = 1, g_simWallet += 300, run(2);
+    printf("  held up with lookouts there: %d posted, war %d\n", int(posted), int(g_war.on));
+    CHECK(posted && g_war.on);
+    if (g_war.on) endWar(false, "sim");
+    run(1), calmDown();
+    g_armed = 0, g_simSite = 0;
+    // a rival hits a business of yours
+    int mi = -1;
+    for (size_t i = 0; i < g_turfs.size() && mi < 0; ++i)
+        if (mine(g_turfs[i]) && !g_turfs[i].safe)
+            for (const Spot& s : g_turfs[i].spots) if (s.paying) mi = int(i);
+    CHECK(mi >= 0);
+    if (mi < 0) return;
+    for (size_t i = 0; i < g_turfs.size(); ++i)  // only this one can be hit
+        if (int(i) != mi && mine(g_turfs[i])) g_turfs[i].robbedUntil = now() + 3600000;
+    Turf& mt = g_turfs[size_t(mi)];
+    mt.roots = 200.f;
+    const float rate = turfRate(mt);
+    rob::g_roll = [] { return 0.f; };
+    rob::minute(-1);
+    printf("  %s held up: rate %.0f -> %.0f, roots %.0f\n", mt.name.c_str(), rate, turfRate(mt), mt.roots);
+    CHECK(mt.robbedUntil > now() && mt.roots == 170.f && std::fabs(turfRate(mt) - rate * 0.75f) < 0.5f);
+    // with a guard there it doesn't happen
+    mt.robbedUntil = 0, mt.roots = 200.f;
+    Recruit* r = follower(0);
+    CHECK(r != nullptr);
+    if (r) {
+        setPost(r->id, mt.name), run(1);
+        rob::minute(-1);
+        CHECK(mt.robbedUntil == 0 && mt.roots == 200.f);
+        setPost(r->id, "follow");
+    }
+    rob::g_roll = [] { return frand(0.f, 1.f); };
+    rob::g_wallet = wallet;
+    for (Turf& t : g_turfs) t.robbedUntil = 0;
+}
+
+// ---- The map in our colours (overlay.h), with a make-believe VISE ---------------------------------------------------------
+namespace fakevise {
+std::map<std::string, uint32_t> styles, sprites, rows, keys;
+std::map<uint32_t, std::string> rowLabel, keyText;
+std::map<std::string, uint32_t> styleParent, styleFlags;
+std::map<std::string, std::vector<uint8_t>> pictures;
+int removedRows = 0;
+uint32_t hashOf(std::map<std::string, uint32_t>& m, const std::string& n, uint32_t base) {
+    auto f = m.find(n);
+    return f != m.end() ? f->second : (m[n] = base + uint32_t(m.size()));
+}
+vise_status_t VISE_CALL spriteAdd(void*, const vise_gameui_map_sprite_v1* s, uint32_t* out) {
+    if (!s->rgba || s->width != 128 || s->height != 128) return VISE_ERR_INVALID_ARG;
+    pictures[s->name].assign(s->rgba, s->rgba + 128 * 128 * 4);
+    *out = hashOf(sprites, s->name, 0x4D535052);
+    return VISE_OK;
+}
+vise_status_t VISE_CALL styleAdd(void*, const vise_gameui_map_style_v1* s, uint32_t* out) {
+    if ((s->flags & VISE_GAMEUI_MAP_STYLE_SCALE) && (s->scale < 0.5f || s->scale > 2.f)) return VISE_ERR_INVALID_ARG;
+    styleParent[s->name] = s->parent_style, styleFlags[s->name] = s->flags;
+    *out = hashOf(styles, s->name, 0x4D53544C);
+    return VISE_OK;
+}
+vise_status_t VISE_CALL rowAdd(void*, const vise_gameui_map_row_v1* r, uint32_t* out) {
+    *out = hashOf(rows, r->name, 0x52000000);
+    rowLabel[*out] = r->label;
+    return VISE_OK;
+}
+vise_status_t VISE_CALL rowRemove(void*, uint32_t) { ++removedRows; return VISE_OK; }
+vise_status_t VISE_CALL textKey(void*, const char* text, uint32_t* out) {
+    *out = hashOf(keys, text, 0x54000000);
+    keyText[*out] = text;
+    return VISE_OK;
+}
+vise_status_t VISE_CALL textKeyRelease(void*, uint32_t) { return VISE_OK; }
+int get(void* out, uint32_t size) {
+    vise_gameui_api_v1 ui{};
+    ui.size = sizeof(ui), ui.version = 1, ui.available = 1;
+    ui.map_sprite_add = spriteAdd, ui.map_style_add = styleAdd, ui.map_row_add = rowAdd, ui.map_row_remove = rowRemove;
+    ui.text_key = textKey, ui.text_key_release = textKeyRelease;
+    memcpy(out, &ui, std::min<size_t>(size, sizeof(ui)));
+    return 1;
+}
+}  // namespace fakevise
+static void writePicture(const std::wstring& path, const std::vector<uint8_t>& px) {  // a PPM on grey: tests/draw_shot.py-free
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    if (!f) return;
+    fprintf(f, "P6 128 128 255\n");
+    for (size_t i = 0; i < px.size(); i += 4) {
+        const int a = px[i + 3];
+        for (int c = 0; c < 3; ++c) fputc((px[i + c] * a + 90 * (255 - a)) / 255, f);
+    }
+    fclose(f);
+}
+static void sOverlay() {
+    overlay::g_getApi = fakevise::get;
+    run(4);
+    calmDown();
+    CHECK(overlay::g_state == overlay::State::On);
+    printf("  %zu looks, %zu styles, %zu sprites, %zu rows\n", overlay::g_looks.size(), fakevise::styles.size(), fakevise::sprites.size(), fakevise::rows.size());
+    CHECK(overlay::g_looks.size() == g_gangs.size() + 1 && overlay::g_row != 0);
+    for (const auto& [owner, l] : overlay::g_looks) {
+        printf("  %-12s #%06X %-4s %s\n", owner.c_str(), l.colour, l.tag.c_str(), fakevise::rowLabel[l.group].c_str());
+        CHECK(l.style && l.prime && l.group && l.area && !l.tag.empty());
+    }
+    std::set<uint32_t> colours;
+    for (const auto& [owner, l] : overlay::g_looks) colours.insert(l.colour);
+    CHECK(colours.size() == overlay::g_looks.size());  // every gang its own
+    int badges = 0, named = 0, circles = 0;
+    for (size_t i = 0; i < g_turfs.size(); ++i) {
+        circles += g_turfs[i].areaBlip != 0, badges += g_turfs[i].dotBlip != 0;
+        named += overlay::g_names.count(i) && overlay::g_names[i].key;
+    }
+    printf("  %d circles, %d badges, %d named\n", circles, badges, named);
+    CHECK(circles > 0 && badges == circles && named == badges);
+    for (size_t i = 0; i < g_turfs.size(); ++i)
+        if (g_turfs[i].dotBlip && !mine(g_turfs[i])) { printf("  hover: %s\n", overlay::g_names[i].text.c_str()); break; }
+    for (size_t i = 0; i < g_turfs.size(); ++i)
+        if (g_turfs[i].dotBlip && mine(g_turfs[i])) { printf("  hover: %s\n", overlay::g_names[i].text.c_str()); break; }
+    std::set<std::string> circleStyles;  // every owner a circle of the game's no other owner has, its badge in that colour
+    for (const auto& [owner, l] : overlay::g_looks) {
+        circleStyles.insert(l.circle);
+        CHECK(l.area == joaat(l.circle.c_str()));
+    }
+    CHECK(circleStyles.size() == overlay::g_looks.size() && overlay::g_looks[kPlayerId].circle == g_cfg.playerStyle);
+    CHECK(overlay::colourOf("lowtide") == overlay::g_looks["lowtide"].colour && (ownerColour("lowtide") >> 8) == overlay::g_looks["lowtide"].colour);
+    // the legend follows what you hold
+    const int ti = turfNamed("Arrow Stop");
+    const int before = overlay::turfsOf(kPlayerId);
+    go(g_turfs[size_t(ti)].center), run(1), calmDown();
+    conquer(ti), calmDown(), run(6);
+    const std::string label = fakevise::rowLabel[overlay::g_looks[kPlayerId].group];
+    printf("  legend: %s\n", label.c_str());
+    CHECK(label.find(std::to_string(before + 1) + " turfs") != std::string::npos && fakevise::removedRows >= 1);
+    CHECK(g_turfs[size_t(ti)].dotBlip != 0 && overlay::g_names[size_t(ti)].text.find("yours") != std::string::npos);
+    // the pictures, to look at
+    for (const auto& [name, px] : fakevise::pictures) writePicture(g_dataDir + L"\\badge-" + widen(name) + L".ppm", px);
+    overlay::g_getApi = nullptr;
+}
+
+static void sSpots() {
+    run(4);
+    calmDown();
+    g_bank.cash = 500000, g_bank.cred = g_bank.lifetime = 3000;
+    const int ti = turfNamed("Propane Yard"), si = turfNamed("Arrow Stop");
+    conquer(ti), calmDown(), conquer(si), calmDown();
+    Turf& t = g_turfs[size_t(ti)];
+    Turf& u = g_turfs[size_t(si)];  // a hotel, a corner store and a gas station
+    int paying = 0;
+    for (const Spot& s : u.spots) paying += s.paying;
+    printf("  %s: %zu buildings, %d that pay; %s: %zu\n", u.name.c_str(), u.spots.size(), paying, t.name.c_str(), t.spots.size());
+    CHECK(u.spots.size() >= 2 && paying >= 2 && !t.spots.empty());
+    CHECK(g_turfs[size_t(turfNamed("Home Block"))].spots.empty());  // your own street has none
+    // a guard's door
+    go(u.center), run(0.5), calmDown();
+    Vector3 pos{}, hang{};
+    CHECK(doorSpot(u, coords(me()).z, &pos, &hang) && dist2d(pos, hang) <= 5.5f);
+    // the icons of the businesses that pay you, only near
+    run(3);
+    const size_t icons = g_shopIcons.size();
+    printf("  %zu icons near %s\n", icons, u.name.c_str());
+    CHECK(icons >= 2);
+    g_menuOpen = true, g_page = PageTurf, g_sel = -1, run(0.2), shot(L"spots-turf");
+    g_menuOpen = false;
+    go(vec(5000, 5000, 10)), run(2);
+    CHECK(g_shopIcons.empty());
+    // the right building: a grow house by the warehouse earns 10% more
+    g_board[node::DirtyWork] = true;
+    t.rackets[0] = RacketSlot{}, t.rackets[1] = RacketSlot{};
+    t.pieces.clear();
+    go(t.center), run(0.5), calmDown();
+    openRacket(size_t(ti), racket::GrowHouse);
+    CHECK(t.rackets[0].kind == racket::GrowHouse);
+    const Spot* s = suitedSpot(t, racket::GrowHouse, t.center);
+    CHECK(s != nullptr);
+    if (!s) return;
+    t.pieces.clear();
+    Piece p;
+    p.kind = kUnitPiece + unitOf(racket::GrowHouse, 1), p.id = g_nextPiece++, p.pos = vec(s->pos.x + 400.f, s->pos.y, 10.f);
+    t.pieces.push_back(p);
+    const float away = racketRate(t, t.rackets[0], true, false);
+    t.pieces.back().pos = vec(s->pos.x + 10.f, s->pos.y, 10.f);
+    const float by = racketRate(t, t.rackets[0], true, false);
+    printf("  grow house by the %s: %.2f -> %.2f $/min\n", spotWords(suitsAs(*s, racket::GrowHouse)), away, by);
+    CHECK(rightBuilding(t, racket::GrowHouse) && std::fabs(by - away * (1.f + kRightBuilding)) < 0.01f);
+    // what the ghost shows while you put one down, and the mark on the building
+    go(vec(s->pos.x + 5.f, s->pos.y, 10.f)), run(0.5);
+    g_menuOpen = true, g_page = PageEquipment, g_racket = 0;
+    for (int row = 0; row < 24 && g_ghostRow != kUnitPiece + unitOf(racket::GrowHouse, 1); ++row) g_sel = row, run(0.1);
+    run(1);
+    CHECK(g_hasSuited && g_suitedBlip != 0 && ghostNote().find("10%") != std::string::npos);
+    shot(L"spots-ghost");
+    g_menuOpen = false, run(0.5);
+    CHECK(!g_hasSuited && g_suitedBlip == 0);
+    // the runner: when the money comes, near a turf with roots
+    u.roots = 120.f;
+    go(u.center), run(0.5), calmDown();
+    g_runnerDue = true;
+    run(3);
+    CHECK(g_runner.ped.valid() && exists(g_runner.ped) && g_runner.stops.size() >= 1);
+    for (int i = 0; i < 150 && g_runner.ped.valid(); ++i) calmDown(), run(1);
+    CHECK(!g_runner.ped.valid() && !g_runner.making);  // gone again after its round
+    g_runnerDue = true;
+    go(vec(5000, 5000, 10)), run(65);
+    CHECK(!g_runner.ped.valid() && !g_runnerDue);  // nobody near: no runner, and it waits for the next round
+}
+
+static void sRoots() {
+    run(4);
+    calmDown();
+    g_bank.cash = 500000, g_bank.cred = g_bank.lifetime = 3000;
+    std::vector<int> ts = {turfNamed("Propane Yard"), turfNamed("Tiki Point"), turfNamed("Boat Works")};
+    for (int i : ts) {
+        CHECK(i >= 0);
+        if (i >= 0) conquer(i), calmDown();
+    }
+    go(vec(5000, 5000, 10));
+    g_roster.clear(), g_bank.cash = 500000;
+    Turf& a = g_turfs[size_t(ts[0])];
+    Turf& b = g_turfs[size_t(ts[1])];
+    Turf& c = g_turfs[size_t(ts[2])];
+    const auto minutes = [](int n) { for (int i = 0; i < n; ++i) { calmDown(); economyTick(60, -1); } };
+    // from before roots.txt: an hour for what is yours, and no street cred for it
+    _wremove((g_dataDir + L"\\roots.txt").c_str());
+    loadRoots();
+    CHECK(rootStep(a) == 2 && a.rootPeak == 2);
+    // growing
+    for (Turf* x : {&a, &b, &c}) x->roots = 0, x->rootPeak = 0, x->stash = 0;
+    const float fresh = turfRate(a);
+    CHECK(carriedCut(a) < 0.f);
+    minutes(14);
+    CHECK(rootStep(a) == 0 && a.stash > 0.f);
+    const int cred = g_bank.cred;
+    minutes(2);
+    CHECK(rootStep(a) == 1 && g_bank.cred > cred && turfRate(a) > fresh * 1.15f);
+    const double cash = g_bank.cash;
+    minutes(5);  // the runner has been
+    CHECK(g_bank.cash > cash && a.earned > 0 && a.stash < turfRate(a) * 5.f);
+    CHECK(rootPace(a, true) == rootPace(a, false) + 1.f);
+    for (int s = 0; s < kRootSteps; ++s) {
+        a.roots = kRoots[s].from;
+        printf("  %-18s %5.1f $/min, defence %d, runner keeps %.0f%%\n", kRoots[s].name, turfRate(a), turfDefence(a), 100.f * carriedCut(a));
+        CHECK(rootStep(a) == s);
+    }
+    const int paid = a.rootPeak;
+    a.roots = 599.5f, minutes(1);
+    CHECK(rootStep(a) == 5 && a.rootPeak == 5 && paid < 5);
+    const int after = g_bank.cred;
+    rootsLost(a);
+    CHECK(rootStep(a) == 4);
+    a.roots = 599.5f, minutes(1);
+    CHECK(g_bank.cred == after);  // not twice
+    // what stands there: a yard, a bar, and a boatyard where a fence does business
+    printf("  %s: %s, %d shops, %d/5, %s\n  %s: %s, %d shops, %d/5, %s\n  %s: %s, %d shops, %d/5, %s%s\n", a.name.c_str(), kTurfTypes[a.type].name, a.shops, a.stars,
+           a.about.c_str(), b.name.c_str(), kTurfTypes[b.type].name, b.shops, b.stars, b.about.c_str(), c.name.c_str(), kTurfTypes[c.type].name, c.shops, c.stars,
+           c.about.c_str(), c.fence ? ", fence" : "");
+    CHECK(a.type == ttype::Yard && fits(a, racket::GrowHouse) && !fits(a, racket::ChopShop) && !fits(a, racket::Laundromat));
+    CHECK(b.type == ttype::Nightlife && streetRoom(b) > 0.f && streetRoom(a) == 0.f && !b.about.empty());
+    CHECK(c.fence && c.water && fits(c, racket::Dock) && c.stars >= 4);
+    // the trade: a grow house in the yard sells in the bar, the rest through the fence
+    g_board[node::DirtyWork] = true;
+    for (Turf& x : g_turfs)
+        if (mine(x) && !x.safe && &x != &a && &x != &b && &x != &c) x.owner = "lowtide";  // only these three
+    for (Turf* x : {&a, &b, &c}) x->rackets[0] = RacketSlot{}, x->rackets[1] = RacketSlot{};
+    go(a.center), run(0.5), calmDown();
+    const int nearTurf = ts[0];
+    openRacket(size_t(nearTurf), racket::ChopShop);  // no garage here
+    CHECK(a.rackets[0].kind < 0);
+    g_menuOpen = true, g_page = PageRackets, g_sel = -1, run(0.2), shot(L"trade-rackets");
+    g_menuOpen = false;
+    openRacket(size_t(nearTurf), racket::GrowHouse);
+    CHECK(a.rackets[0].kind == racket::GrowHouse);
+    while (unitsPlaced(a, racket::GrowHouse) < kRoom[1]) {
+        Piece p;
+        p.kind = kUnitPiece + unitOf(racket::GrowHouse, 1), p.id = g_nextPiece++, p.pos = a.center;
+        a.pieces.push_back(p);
+    }
+    go(vec(5000, 5000, 10));
+    tradeUpdate();
+    const float base = racketRate(a, a.rackets[0], true, false), with = racketRate(a, a.rackets[0], true);
+    printf("  trade: made %.1f, room %.1f, %.0f%% on the street, grow house %.1f -> %.1f $/min, +%.1f\n", g_trade.made, g_trade.room, 100.f * g_trade.share, base, with, tradeRate());
+    CHECK(g_trade.made > 0.f && g_trade.room > 0.f && g_trade.fence && with > base * 1.2f && std::fabs(tradeRate() - (with - base)) < 0.05f);
+    const int shops = b.shops;
+    b.shops = 0, tradeUpdate();  // no street: all of it through the fence
+    CHECK(g_trade.share == 0.f && std::fabs(tradeBonus() - kFencePrice) < 0.001f);
+    c.fence = false, tradeUpdate();
+    CHECK(tradeBonus() == 0.f);
+    c.fence = true, b.shops = shops;
+    const float heat = g_districts[size_t(b.district)].heat;
+    minutes(1);
+    CHECK(b.streetLure > 0.f && moneyLure(b) > 0.f && g_districts[size_t(b.district)].heat >= heat - 1.f);
+    g_menuOpen = true, g_page = PageBusiness, g_sel = 2, run(0.2), shot(L"trade-page");
+    g_page = PageMain, g_sel = -1, run(0.2), shot(L"trade-main");
+    go(b.center), run(0.5), calmDown();
+    g_page = PageTurf, g_sel = 6, run(0.2), shot(L"trade-turf");
+    g_menuOpen = false;
+    go(vec(5000, 5000, 10));
+    // a boat goes along with the runner
+    c.rackets[1].kind = racket::Dock, c.rackets[1].level = 1, c.rackets[1].waiting = true;
+    Piece p;
+    p.kind = kUnitPiece + unitOf(racket::Dock, 1), p.id = g_nextPiece++, p.pos = c.center, c.pieces.push_back(p);
+    c.roots = 20.f;
+    minutes(5);
+    CHECK(!c.rackets[1].waiting);
+    c.rackets[1] = RacketSlot{};
+    // saved and back
+    a.defended = 3;
+    const float roots = a.roots;
+    const double ea = a.earned;
+    saveRoots();
+    a.roots = 0, a.defended = 0, a.earned = 0;
+    loadRoots();
+    CHECK(std::fabs(a.roots - roots) < 0.2f && a.defended == 3 && std::fabs(a.earned - ea) < 1.0);
+    // junk in the file, and the supply lines of an older 0.8, do no harm
+    if (FILE* f = _wfopen((g_dataDir + L"\\roots.txt").c_str(), L"w")) fprintf(f, "Propane Yard | nan | 99 | inf | -4\n> green | x | 9 | 1\n> none | 1\n|||\npot | nan\n"), fclose(f);
+    loadRoots();
+    CHECK(a.roots >= 0.f && a.rootPeak <= 5 && std::isfinite(g_trade.made));
+    g_bank.cash = 10000;
+}
+
+// ---- Key Lento for learners, and hits (hit.h) ------------------------------------------------------------------------------
+static void sHit() {
+    run(4);
+    calmDown();
+    // Key Lento: the two strongest gangs hold nothing there (an old turfs.txt and save are turned around when they load)
+    int starters = 0, strong = 0;
+    for (const Turf& t : g_turfs)
+        if (starterTurf(t)) ++starters, strong += strongGang(t.owner) || strongGang(t.firstOwner);
+    printf("  Key Lento: %d turfs, %d of the strongest gangs; strong: sangre %d, bellacqua %d, lowtide %d\n", starters, strong,
+           int(strongGang("sangre")), int(strongGang("bellacqua")), int(strongGang("lowtide")));
+    CHECK(starters >= 25 && strong == 0 && strongGang("sangre") && strongGang("bellacqua") && !strongGang("lowtide"));
+    Turf* lt = nullptr;
+    for (Turf& t : g_turfs)
+        if (!lt && starterTurf(t) && !t.safe && !mine(t)) lt = &t;
+    CHECK(lt != nullptr);
+    if (!lt) return;
+    const std::string first = lt->owner;
+    lt->owner = "sangre";
+    keepStarterEasy();
+    CHECK(lt->owner == lt->firstOwner && !strongGang(lt->owner));
+    // nor do they come for one of yours there
+    for (auto& s : g_standing) s.second = 0;
+    lt->owner = kPlayerId;
+    go(lt->center), calmDown();
+    int byStrong = 0, planned = 0;
+    for (int i = 0; i < 30; ++i) {
+        planAttack(Force::Raid);
+        if (g_attack.phase != Attack::None) ++planned, byStrong += strongGang(g_attack.gang);
+        removeBlip(g_attack.dot);
+        g_attack = Attack{};
+    }
+    printf("  attacks planned on %s: %d, by the strongest %d\n", lt->name.c_str(), planned, byStrong);
+    CHECK(planned == 30 && byStrong == 0);
+    lt->owner = first;
+    for (auto& s : g_standing) s.second = 50;
+    // A hit: bad blood with Low Tide, you driving, in Vice City
+    const Turf* vc = nullptr;
+    for (const Turf& t : g_turfs)
+        if (!vc && !starterTurf(t) && districtOf(t) && districtOf(t)->region == "Vice City") vc = &t;
+    CHECK(vc != nullptr);
+    if (!vc) return;
+    { const uint64_t c = add(KCar, vc->center, 0); ME().car = c, ME().seat = -1; }
+    go(vec(vc->center.x + 300.f, vc->center.y, 10.f)), calmDown();
+    g_standing["lowtide"] = 5;
+    hit::g_roll = [] { return 0.f; };
+    hit::g_next = 0, hit::g_gangNext.clear();
+    hit::minute();
+    run(3);
+    CHECK(hit::g_hit.stage == hit::Hit::Tail && hit::g_hit.gang == "lowtide" && hit::g_hit.people.size() >= 2);
+    if (hit::g_hit.stage != hit::Hit::Tail) return;
+    const float gap0 = dist2d(coords(hit::g_hit.car), coords(me()));
+    run(25);
+    const float gap1 = exists(hit::g_hit.car) ? dist2d(coords(hit::g_hit.car), coords(me())) : -1.f;
+    printf("  the hit car: %.0f m -> %.0f m, way %d (%s), stage %d\n", gap0, gap1, hit::g_hit.way, hit::kWayNames[hit::g_hit.way], int(hit::g_hit.stage));
+    CHECK(gap1 >= 0.f && gap1 < gap0 - 40.f);
+    // all of them down: it pays
+    const double cash = g_bank.cash;
+    const int cred = g_bank.cred, size = hit::g_hit.size;
+    for (const Ped& p : hit::g_hit.people) W[p.a].hp = 0;
+    run(1);
+    printf("  beaten: cash +%.0f (expected %d), cred %d -> %d\n", g_bank.cash - cash, hit::cashFor(size), cred, g_bank.cred);
+    CHECK(!hit::going() && std::fabs(g_bank.cash - cash - hit::cashFor(size)) < 1.0 && g_bank.cred > cred);
+    // not again so soon
+    hit::minute(), run(1);
+    CHECK(!hit::going());
+    // on foot: none
+    hit::g_next = 0, hit::g_gangNext.clear();
+    const uint64_t car = ME().car;
+    ME().car = 0, ME().seat = -2;
+    hit::minute(), run(1);
+    CHECK(!hit::going());
+    ME().car = car, ME().seat = -1;
+    // gone without a fight (a load): no pay
+    hit::minute(), run(3);
+    CHECK(hit::going());
+    const double cash2 = g_bank.cash;
+    for (const Ped& p : hit::g_hit.people) deleteEntity(p);
+    deleteEntity(hit::g_hit.car);
+    run(2);
+    CHECK(!hit::going() && std::fabs(g_bank.cash - cash2) < 1.0);
+    // Key Lento: the strongest send nobody there, the others still may
+    g_standing["lowtide"] = 50, g_standing["sangre"] = 0;
+    hit::g_next = 0, hit::g_gangNext.clear();
+    go(vec(lt->center.x, lt->center.y, 10.f)), calmDown();
+    hit::minute(), run(1);
+    CHECK(!hit::going());
+    g_standing["manglares"] = 10;
+    hit::minute(), run(3);
+    CHECK(hit::going() && hit::g_hit.gang == "manglares");
+    if (hit::going()) hit::end("test", false);
+    for (auto& s : g_standing) s.second = 50;
+    hit::g_roll = [] { return 1.f; };
+    ME().car = 0, ME().seat = -2;
+    // The menu key, chosen in the menu: Enter won't do (the menu needs it), F12 will
+    const int key0 = g_cfg.menuKey;
+    g_menuOpen = true, g_page = PageMain;
+    g_pickedKey = 0, g_pickKey = true;
+    onKey(VK_RETURN, 0, 0, FALSE, FALSE, FALSE, FALSE), run(0.3);
+    CHECK(g_pickKey && g_cfg.menuKey == key0 && g_menuOpen);
+    onKey(VK_F12, 0, 0, FALSE, FALSE, FALSE, FALSE), run(0.3);
+    const int saved = int(GetPrivateProfileIntW(L"keys", L"menu", 0, (g_dir + L"\\TurfWar.ini").c_str()));
+    printf("  menu key %s, in TurfWar.ini %d, menu open %d\n", keyName(g_cfg.menuKey).c_str(), saved, int(g_menuOpen));
+    CHECK(!g_pickKey && g_cfg.menuKey == VK_F12 && saved == VK_F12 && g_menuOpen);
+    onKey(VK_F12, 0, 0, FALSE, FALSE, FALSE, FALSE), run(0.3);  // and it closes the menu
+    CHECK(!g_menuOpen);
+    setMenuKey(key0);
+}
+
 static void scenario(const std::string& name) {
+    rob::g_roll = [] { return 1.f; };  // no rivals' hold-ups but in "rob", and the random numbers as they were
+    hit::g_roll = [] { return 1.f; };  // and no hits but in "hit"
+    if (name == "hit") return sHit();
+    if (name == "roots") return sRoots();
+    if (name == "spots") return sSpots();
+    if (name == "shops") return sShops();
+    if (name == "talk") return sTalk();
+    if (name == "rob") return sRob();
+    if (name == "overlay") return sOverlay();
+    if (name == "gang") return sGang();
     if (name == "perf") return sPerf();
     if (name == "look") return sLook();
     if (name == "migrate") return sMigrate();

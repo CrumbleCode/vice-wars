@@ -7,5 +7,5 @@ call "%VCVARS%" >nul 2>nul || exit /b 1
 cd /d "%~dp0.."
 if not exist build mkdir build
 cl /nologo /Od /Zi /MTd /RTC1 /std:c++17 /EHsc /W3 /utf-8 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_CRT_SECURE_NO_WARNINGS ^
-  /Ithird_party\vicehook-sdk\inc /Fobuild\sim.obj /Fdbuild\sim.pdb /Fe:build\sim.exe tests\sim.cpp /link user32.lib || exit /b 1
+  /Ithird_party\vicehook-sdk\inc /Ithird_party\vise /Fobuild\sim.obj /Fdbuild\sim.pdb /Fe:build\sim.exe tests\sim.cpp /link user32.lib gdi32.lib || exit /b 1
 echo OK: build\sim.exe
