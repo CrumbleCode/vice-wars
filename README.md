@@ -89,8 +89,8 @@ Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook) and [VISE](htt
 
 - GTA VI 1.0.2.1 on PC, through a runner that loads ViceHook and VISE. Tested on LarpMoreBetter 0.7.0 (hotfix1 and
   hotfix2), which comes with both, and on LarpCeption v2 with VISE 0.9.1 put in place by aVIary.
-- [ViceHook](https://github.com/0x000NULL/vicehook) **0.14** or newer (tested: 0.14.2 and 0.19.0). Vice Wars goes in its
-  `mods` folder and does not ship a `ViceHook.dll`.
+- [ViceHook](https://github.com/0x000NULL/vicehook) **0.14** or newer (tested: 0.14.2 and 0.19.0). Vice Wars does not
+  ship a `ViceHook.dll`.
 - [VISE](https://github.com/letilav0/VISE) **0.9.0** or newer, turned on. Vice Wars uses it for the gang colours, badges
   and names on the big map, and to talk to people through the game's own prompts. Without VISE the mod still starts,
   but with its own menu only.
@@ -103,19 +103,30 @@ of `bin\mods`, so look for `TurfWar.log` and `TurfWar.ini` there. A save you alr
 
 **By hand:**
 
-1. ViceHook: in a LarpMoreBetter build it is already there, in `bin\mods`. Otherwise install it as its page says.
-2. VISE: in a LarpMoreBetter build it is already there, in `bin` (`vise_core.dll`, `xinput1_4.dll`, `vise.ini`,
-   `vise-bundle.json` and `bin\plugins\vise-*.asi`). If those end in `.off`, VISE is turned off: take the `.off` away.
-   Otherwise install VISE as its page says.
-3. Unzip the Vice Wars release into the folder with `ViceHook.dll` (`bin\mods` in LarpMoreBetter), so you get:
+1. VISE and ViceHook: a LarpMoreBetter build already has both, VISE in `bin` (`vise_core.dll`, `xinput1_4.dll`,
+   `vise.ini`, `vise-bundle.json` and `bin\plugins\vise-*.asi`) and ViceHook in `bin\mods`. If VISE's files end in
+   `.off`, it is turned off: take the `.off` away. On another build, install VISE as its page says; it brings its own
+   ViceHook.
+2. See which folder Vice Wars goes in. `bin` is the folder with the game's runner (`larp.exe`):
+   - there is a `ViceHook.dll` in `bin\mods` (LarpMoreBetter): `bin\mods`
+   - there is none, or only a `ViceHook.dll.off`, and VISE's own `ViceHook.dll` is in `bin`: `bin\plugins`
+3. Open the release zip. It has a folder `mods` with `TurfWar.asi` and a folder `TurfWar`. Copy those two into the folder
+   from step 2, so you get `bin\mods\TurfWar.asi` (or `bin\plugins\TurfWar.asi`), not `bin\mods\mods\TurfWar.asi`.
+4. Start the game. `TurfWar.log`, next to `TurfWar.asi`, should say `map in our colours` and `own words on the game's
+   prompts: ready` a minute after you're in: then VISE is working for Vice Wars.
 
-```
-mods/TurfWar.asi
-mods/TurfWar/logo.png
-```
+### Upgrading by hand
 
-4. Start the game. `mods\TurfWar.log` should say `map in our colours` and `own words on the game's prompts: ready` a
-   minute after you're in: then VISE is working for Vice Wars.
+1. Close the game.
+2. Copy `TurfWar.asi` and the folder `TurfWar` from the new zip over the old ones, in the folder where you have them
+   now, and let Windows replace the files. Your save and `TurfWar.ini` aren't in the zip, so they stay as they are.
+3. Start the game. The first line of `TurfWar.log` names the version that's running.
+
+Moving from `bin\mods` to `bin\plugins`, because you went over to VISE's own ViceHook? Put the new files in `bin\plugins`
+and delete the old `bin\mods\TurfWar.asi`, so there's only one. Leave `bin\mods\TurfWar` and `bin\mods\TurfWar.ini`
+where they are: on its first start in `plugins`, Vice Wars copies your save and settings from there.
+
+### Your save and settings
 
 On the first start the mod writes its settings and data next to it: `TurfWar.ini`, and in `TurfWar/` the files
 `gangs.txt`, `gangs/<gang>.ini`, `turfs.txt`, `economy.ini` and `save.ini`. Updates never overwrite them: delete

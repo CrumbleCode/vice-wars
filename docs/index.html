@@ -248,13 +248,20 @@
   <details class="manual">
     <summary>Rather do it by hand?</summary>
     <ol>
-      <li>You need <a href="https://github.com/0x000NULL/vicehook">ViceHook</a> and <a href="https://github.com/letilav0/VISE">VISE</a>.
-        LarpMoreBetter builds come with both. If VISE's files there end in <code>.off</code>, take the <code>.off</code> away.</li>
-      <li>Download the <a href="https://github.com/CrumbleCode/vice-wars/releases/latest">latest release</a> and unzip it
-        into the folder that holds <code>ViceHook.dll</code> (in LarpMoreBetter that's <code>bin\mods</code>).</li>
-      <li>Start the game. After a minute, <code>mods\TurfWar.log</code> should say <code>map in our colours</code>.
-        That means everything's talking to each other.</li>
+      <li>You need <a href="https://github.com/letilav0/VISE">VISE</a> and <a href="https://github.com/0x000NULL/vicehook">ViceHook</a>.
+        LarpMoreBetter builds come with both. If VISE's files there end in <code>.off</code>, take the <code>.off</code> away.
+        On other builds, install VISE: it brings its own ViceHook.</li>
+      <li>Download the <a href="https://github.com/CrumbleCode/vice-wars/releases/latest">latest release</a> and open its
+        <code>mods</code> folder. Copy <code>TurfWar.asi</code> and the folder <code>TurfWar</code> into your build's
+        <code>bin\mods</code> if there's a <code>ViceHook.dll</code> in there (LarpMoreBetter), and into
+        <code>bin\plugins</code> if there isn't (a <code>ViceHook.dll.off</code> doesn't count).</li>
+      <li>Start the game. After a minute, <code>TurfWar.log</code>, next to <code>TurfWar.asi</code>, should say
+        <code>map in our colours</code>. That means everything's talking to each other.</li>
     </ol>
+    <p><b>Upgrading?</b> Close the game and copy the same two over the old ones. Your save and settings aren't in the
+      download, so they stay. Moving from <code>mods</code> to <code>plugins</code>? Delete the old
+      <code>mods\TurfWar.asi</code> but leave the <code>TurfWar</code> folder and <code>TurfWar.ini</code> there: your save
+      comes along on the first start.</p>
     <p>The full guide, keys and settings are in the <a href="https://github.com/CrumbleCode/vice-wars#readme">README</a>.</p>
   </details>
 </section>
