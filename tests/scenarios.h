@@ -502,6 +502,18 @@ static void sCrew() {
     g_refuseGuns = false, g_noRoom = true;
     buyStock(rib, 2), run(3);
     CHECK(std::fabs(g_bank.cash - money0) < 50);  // paid back (wages go on)
+    g_refuseGuns = false, g_noRoom = false, g_viseGuns = true;  // VISE's ViceHook gives nobody a gun: VISE's own way does
+    g_pedGuns.clear(), g_pedHand.clear();
+    Ped theirs;
+    for (const CrewMember& c : g_crew) if (c.rid == rid && c.deadAt == 0) theirs = c.ped;
+    applyRecruit(theirs, a), run(2);
+    printf("  through VISE: the crew has %08X in hand, wants %08X\n", g_pedHand[theirs.a], kWeapons[a.weapon].hash);
+    CHECK(g_pedHand[theirs.a] == kWeapons[a.weapon].hash && g_drawing.empty());
+    money0 = g_bank.cash;
+    buyStock(rib, 2), run(2);
+    CHECK(g_given == kStock[2].hash && g_inHand == g_given && std::fabs(g_bank.cash - money0 + gearPrice(kStock[2].price)) < 50);
+    CHECK(soldBefore(*recruitById(rib), kStock[2].hash));
+    g_viseGuns = false;
     g_noRoom = false;
     pedOf(b).pos = vec(ME().pos.x, ME().pos.y + 40.f, 10);
     run(0.3);

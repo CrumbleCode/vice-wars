@@ -262,7 +262,7 @@ void buyStock(int rid, int i) {
     const bool again = soldBefore(*r, s.hash);
     const int price = again ? 0 : gearPrice(s.price);
     if (price && !pay(price, "dealer")) return;
-    if (!giveWeapon(me(), s.hash)) {
+    if (!giveGun(me(), s.hash)) {
         if (price) addCash(price, "dealer refund");
         logf("dealer: the game refused %s", s.name);
         return notifyf(price ? "You can't take the %s now. You keep your money." : "You can't take the %s now.", s.name);
@@ -280,13 +280,15 @@ void buyStock(int rid, int i) {
         if (Recruit* d = recruitById(rid); d && !again) d->sold.push_back(g.hash), saveRoster();
         if (again) {  // the gun is free; the ammo for it isn't
             const int ammo = ammoPrice(g.hash);
-            const bool full = g_bank.cash >= ammo && fillAmmo(g.hash);
+            const bool broke = g_bank.cash < ammo;
+            const bool full = !broke && fillAmmo(g.hash);
             if (full) addCash(-ammo, "ammo");
             if (!PED::IS_PED_IN_ANY_VEHICLE(me(), FALSE, FALSE, FALSE)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, me(), g.hash, TRUE, 0, FALSE, FALSE, 0);
             logf("dealer: %s again, free; ammo %s", g.name, full ? money(ammo).c_str() : "not bought");
             if (const CrewMember* d = withYou(rid, 60.f)) say(d->ped, "Kept it for you.", 3000);
             return full ? notifyf("%s, yours again for free. All the ammo you can carry: -%s.", g.name, money(ammo).c_str())
-                        : notifyf("%s, yours again for free. Ammo costs %s; you have %s.", g.name, money(ammo).c_str(), money(g_bank.cash).c_str());
+                 : broke ? notifyf("%s, yours again for free. Ammo costs %s; you have %s.", g.name, money(ammo).c_str(), money(g_bank.cash).c_str())
+                         : notifyf("%s, yours again for free. You already carry all the ammo you can.", g.name);
         }
         fillAmmo(g.hash);
         if (!PED::IS_PED_IN_ANY_VEHICLE(me(), FALSE, FALSE, FALSE)) {

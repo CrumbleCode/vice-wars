@@ -36,7 +36,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "1.0.2";
+constexpr const char* kVersion = "1.0.3";
 
 // ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
 namespace id {
@@ -310,6 +310,43 @@ bool loadModel(uint64_t key, int timeoutMs) {  // waits: worker fiber only
         vh::invoke<void>(id::REQUEST_MODEL, key, FALSE);
     }
     return vh::invoke<bool>(id::HAS_MODEL_LOADED, key);
+}
+
+// ---- Weapons ------------------------------------------------------------------------------------------------------
+// ViceHook's giveWeapon first. The ViceHook that comes with VISE refuses every weapon on 1.0.2.1: it looks for a native the
+// game doesn't have (seen on 20 December 2026, everyone bare-handed). VISE has its own native for it (MIT, letilav0;
+// VISE::_GIVE_ITEM_TO_PED, docs/luau-cookbook.md), which asks the game and doesn't wait: the weapon is there some frames later.
+constexpr uint64_t kViseGive = 0x5649534547495631ull;
+struct Drawing {
+    Ped ped;
+    uint32_t weapon;
+    uint64_t until;
+};
+std::vector<Drawing> g_drawing;  // weapons on their way, to put in their hands
+bool giveGun(const Ped& p, uint32_t weapon) {
+    if (giveWeapon(p, weapon)) return true;
+    if (!nativeExists(kViseGive)) return false;
+    const bool you = p.a == me().a;
+    // 0: only if there is room, so you never lose a gun you carry. 2: in place of what they had.
+    if (vh::invoke<int>(kViseGive, p, uint64_t(weapon), uint64_t(1), uint64_t(you ? 0 : 2)) != 1) return false;
+    static bool told = false;
+    if (!told) told = true, logf("weapons: ViceHook refused %08X, VISE's own way took it", weapon);
+    if (!you) {
+        g_drawing.erase(std::remove_if(g_drawing.begin(), g_drawing.end(), [&p](const Drawing& d) { return d.ped.a == p.a; }), g_drawing.end());
+        g_drawing.push_back({p, weapon, now() + 5000});
+    }
+    return true;
+}
+void drawingTick() {  // every 250 ms
+    for (size_t i = g_drawing.size(); i-- > 0;) {
+        const Drawing d = g_drawing[i];
+        const bool there = exists(d.ped) && !isDead(d.ped);
+        const bool got = there && WEAPON::HAS_PED_GOT_WEAPON(d.ped, d.weapon, 0, FALSE);
+        if (there && !got && now() < d.until) continue;
+        if (got) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, d.ped, d.weapon, TRUE, 0, FALSE, FALSE, 0);
+        else if (there) logf("weapon %08X never arrived", d.weapon);
+        g_drawing.erase(g_drawing.begin() + ptrdiff_t(i));
+    }
 }
 
 // Spawns a ped of a model and waits for it: worker fiber only.
@@ -1854,7 +1891,7 @@ void setupDefender(const Ped& p, const Gang& g, bool lieutenant) {
     if (accuracy > 0) PED::SET_PED_ACCURACY(p, accuracy);
     if (!g.weapons.empty()) {
         const uint32_t w = g.weapons[size_t(irand(int(g.weapons.size())))];
-        if (giveWeapon(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
+        if (giveGun(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
         else logf("weapon %08X refused", w);
     }
     vh::invoke<void>(id::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, p, TRUE);
@@ -2262,7 +2299,7 @@ void spawnSentries(int turfIndex) {
                 deleteEntity(s);
                 break;
             }
-            if (!g->weapons.empty()) giveWeapon(s, g->weapons[size_t(irand(int(g->weapons.size())))]);
+            if (!g->weapons.empty()) giveGun(s, g->weapons[size_t(irand(int(g->weapons.size())))]);
             vh::invoke<void>(id::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS, s, TRUE);  // no fleeing from a car horn
             vh::invoke<void>(id::SET_PED_KEEP_TASK, s, TRUE);
             TASK::TASK_WANDER_IN_AREA(s, t.center, t.radius * 0.6f, 2.f, 8.f, FALSE);
@@ -2713,11 +2750,11 @@ void applyRecruit(const Ped& p, const Recruit& r) {
     PED::SET_PED_ACCURACY(p, memberAccuracy(r));
     PED::SET_PED_SHOOT_RATE(p, 200 + 50 * r.tier);  // 100 is the game's usual
     uint32_t w = kWeapons[r.weapon].hash;
-    bool armed = giveWeapon(p, w);
+    bool armed = giveGun(p, w);
     if (!armed) {  // a weapon the game refuses: the .38 every rookie gets, so nobody fights bare-handed
         logf("%s: %s refused, a .38 instead", r.name.c_str(), kWeapons[r.weapon].name);
         w = kWeapons[1].hash;
-        armed = giveWeapon(p, w);
+        armed = giveGun(p, w);
     }
     if (armed) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
 }
@@ -3861,7 +3898,7 @@ void spawnCar() {
             setupDefender(p, *g, false);
             TASK::CLEAR_PED_TASKS(p, FALSE, FALSE);
             const uint32_t w = windowWeapon(*g);
-            if (giveWeapon(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
+            if (giveGun(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
             PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::DoDrivebys, TRUE);
             PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::UseVehicle, TRUE);
             PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::LeaveVehicles, FALSE);  // not until theirs is done for
@@ -5691,6 +5728,7 @@ void mainFiber() {
             showTick();
             turfVisit(here);
             bossTick();
+            drawingTick();
             specialistTick();
             keepTurfsShown();
             g_hour = CLOCK::GET_CLOCK_HOURS();

@@ -201,7 +201,7 @@ void start(const Gang& gang, bool force) {
             ENTITY::SET_ENTITY_HEALTH(p, health, Entity{}, FALSE, FALSE);
             PED::SET_PED_ACCURACY(p, accuracy);
             const uint32_t w = windowWeapon(*g);
-            if (giveWeapon(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
+            if (giveGun(p, w)) vh::invoke<void>(id::SET_CURRENT_PED_WEAPON, p, w, TRUE, 0, FALSE, FALSE, 0);
             PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::DoDrivebys, TRUE);
             PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::UseVehicle, TRUE);
             PED::SET_PED_COMBAT_ATTRIBUTES(p, ca::LeaveVehicles, FALSE);

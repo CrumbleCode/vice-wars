@@ -21,6 +21,8 @@
   contributors, https://github.com/trevaun23/ViceNET). The labels lent for the list's words are from the same list.
 - The crew fighting the police with you (`src/law.h`): the police's relationship group, and that the two groups have to hate
   each other before the game's fight AI opens fire, are as ViceNet found them (MIT, `plugin/src/vicenet.cpp`, 2.1.43).
+- Weapons under VISE's own ViceHook (`giveGun` in `src/turfwar.cpp`) are given through VISE's `_GIVE_ITEM_TO_PED` native (MIT,
+  letilav0), called the way its Luau cookbook describes.
 - The map in our own colours (`src/overlay.h`) uses VISE's game UI table (map styles, sprites, filter rows and text keys).
   Its headers are in `third_party/vise/` unchanged (MIT, Copyright (c) 2026 letilav0, https://github.com/letilav0/VISE; the
   licence is next to them). The badges are drawn by Vice Wars itself.

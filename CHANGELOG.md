@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.3 (2026-12-20)
+
+- Weapons work again with VISE. The ViceHook that comes with VISE refuses every weapon on this version of the game, so the
+  dealers sold nothing (your money came back each time), and your crew and the rivals only had what the game itself gave
+  them. Vice Wars now asks VISE for the weapon when ViceHook refuses.
+- A weapon you bought before, with all its ammo still on you: the dealer now says you can't carry more, not what ammo costs.
+
 ## 1.0.2 (2026-12-20)
 
 - aVIary now installs VISE with Vice Wars where it's missing (it only put ViceHook in place before). With VISE on, aVIary

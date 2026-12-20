@@ -64,6 +64,11 @@ static Ent* ent(uint64_t i) { auto f = W.find(i); return f == W.end() ? nullptr 
 static std::map<uint32_t, int> g_ammo;  // the player's, by type (here: the weapon itself)
 static uint32_t g_inHand = 0, g_given = 0;
 static bool g_refuseGuns = false;
+static bool g_viseGuns = false;  // VISE's ViceHook: giveWeapon refuses everybody, VISE's own native gives, half a second later
+struct Giving { uint64_t ped, at; uint32_t weapon; };
+static std::vector<Giving> g_giving;
+static std::map<uint64_t, std::set<uint32_t>> g_pedGuns;
+static std::map<uint64_t, uint32_t> g_pedHand;
 static uint32_t g_itemKnown = 0x2D06662E;       // an item in the game's list, besides weapons
 static std::map<uint32_t, int> g_bag;  // what the player has
 static bool g_noRoom = false;
@@ -203,9 +208,25 @@ uint64_t* nativeCall() {
         case 0x5C09919CEC2DCB5Dull: g_ret[0] = e ? 5 : uint64_t(-1); break;
         case 0x0368842118780FA2ull: g_ret[0] = uint64_t(g_bag[uint32_t(g_arg[1])]); break;
         case 0x77CCC02E92A2AE4Eull: g_ret[0] = uint32_t(g_arg[0]) == 0x63701876 || (g_itemKnown && uint32_t(g_arg[0]) == g_itemKnown); break;
-        case 0x770BD74372134FD0ull: g_ret[0] = g_bag[uint32_t(g_arg[2])] > 0; break;
+        case 0x5649534547495631ull: {  // VISE::_GIVE_ITEM_TO_PED: ped, item, count, fit
+            if (!g_viseGuns || !e) break;
+            if (g_n != 5 || g_arg[3] != 1 || g_arg[4] != (g_arg[0] == kMe ? 0u : 2u)) printf("!! VISE's give called wrong\n");
+            g_giving.push_back({g_arg[0], now() + 500, uint32_t(g_arg[2])});
+            g_ret[0] = 1;
+            break;
+        }
+        case 0x770BD74372134FD0ull:
+            for (size_t i = g_giving.size(); i-- > 0;) {
+                const Giving v = g_giving[i];
+                if (now() < v.at) continue;
+                if (v.ped == kMe) { if (!g_noRoom) g_given = v.weapon, ++g_bag[v.weapon]; }
+                else g_pedGuns[v.ped] = {v.weapon};
+                g_giving.erase(g_giving.begin() + ptrdiff_t(i));
+            }
+            g_ret[0] = g_arg[0] == kMe ? g_bag[uint32_t(g_arg[2])] > 0 : g_pedGuns[g_arg[0]].count(uint32_t(g_arg[2])) > 0;
+            break;
         case id::GET_CURRENT_PED_WEAPON: *reinterpret_cast<uint64_t*>(g_arg[2]) = g_inHand; g_ret[0] = g_inHand != 0; break;
-        case id::SET_CURRENT_PED_WEAPON: if (g_arg[0] == kMe) g_inHand = uint32_t(g_arg[2]); break;
+        case id::SET_CURRENT_PED_WEAPON: if (g_arg[0] == kMe) g_inHand = uint32_t(g_arg[2]); else if (g_pedGuns[g_arg[0]].count(uint32_t(g_arg[2]))) g_pedHand[g_arg[0]] = uint32_t(g_arg[2]); break;
         case id::GET_MAX_AMMO: *reinterpret_cast<int*>(g_arg[2]) = 200; g_ret[0] = 1; break;
         case 0xCD94608B80152C74ull: g_ret[0] = uint32_t(g_arg[2]); break;
         case 0xAA86B93EC62DDFCEull: g_ret[0] = uint64_t(g_ammo[uint32_t(g_arg[2])]); break;
@@ -239,6 +260,7 @@ BOOL spawnVehicle(uint64_t m, Vector3 p, float h, Vehicle* o) { return spawn(KCa
 static uint64_t g_lastPedModel = 0;
 BOOL spawnPed(uint64_t m, Vector3 p, float h, Ped* o) { g_lastPedModel = m; return spawn(KPed, p, h, o); }
 BOOL giveWeapon(Ped p, uint32_t w) {
+    if (g_viseGuns) return FALSE;
     if (p.a == kMe) { if (g_refuseGuns) return FALSE; g_given = w; if (!g_noRoom) ++g_bag[w]; }
     return ent(p.a) != nullptr;
 }
