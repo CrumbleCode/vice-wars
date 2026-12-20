@@ -36,7 +36,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "1.0.3";
+constexpr const char* kVersion = "1.1.0";
 
 // ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
 namespace id {
@@ -1748,6 +1748,7 @@ void rootsMinute(int here);
 namespace rob { void minute(int here); }
 namespace hit { void minute(); void tick(); bool onFoot(); bool going(); Ped nearest(const Vector3& at, float within); void start(const Gang& g, bool force); }  // hit.h
 namespace law { bool on(); Ped nearest(const Vector3& at, float within); void tick(); }  // law.h: the police, while you're wanted
+namespace trouble { bool on(); Ped nearest(const Vector3& at, float within); }  // trouble.h: who shoots at you in the street
 void countEarned(Turf& t, double v);
 void rootsHeld(Turf& t, bool fought);
 void rootsLost(Turf& t);
@@ -2409,15 +2410,16 @@ void offTheCar(const Ped& p, const Vector3& to) {  // at once
 // Out of the car first, and no other order until they are: told to fight in the same moment they stayed in their seats and were
 // shot there (test 042). True as long as it isn't out.
 Vector3 slotPos(const Ped& m, int slot);
+bool crewFighting();
 bool gettingOut(CrewMember& c, const Ped& m, uint64_t t) {
     if (!PED::IS_PED_IN_ANY_VEHICLE(c.ped, FALSE, FALSE, FALSE) && !PED::GET_VEHICLE_PED_IS_USING(c.ped, FALSE).valid()) {
         if (c.outSince) logf("crew %d: out of the car in %.1f s", c.rid, double(t - c.outSince) / 1000.0), c.outSince = 0, c.following = false;
         c.riding = false;
         return false;
     }
-    if (!c.outSince) c.outSince = t;
+    if (!c.outSince || t - c.outAsked > 3000) c.outSince = t;  // asked every 1.8 s: longer ago, and the game was paused
     if (PED::IS_PED_GROUP_MEMBER(c.ped, PED::GET_PED_GROUP_INDEX(m), FALSE)) PED::REMOVE_PED_FROM_GROUP(c.ped);
-    if (t - c.outSince < 3500) {
+    if (t - c.outSince < (crewFighting() ? 3500u : 5500u)) {  // the last one out of a full car takes 4 s
         if (c.outSince == t || t - c.outAsked > 1800) c.outAsked = t, TASK::TASK_LEAVE_ANY_VEHICLE(c.ped, 0, 0);
     } else {  // stuck in there: next to you
         logf("crew %d: can't get out of the car, put next to you", c.rid);
@@ -4263,17 +4265,21 @@ Ped nearestDefender(const Vector3& pos) {
     return best;
 }
 
-// hit.h: a hit you fight out of the car; law.h: the police, while you're wanted
-bool crewFighting() { return g_war.on || g_attack.phase == Attack::Live || hit::onFoot() || law::on(); }
+// hit.h: a hit you fight out of the car; law.h: the police, while you're wanted; trouble.h: somebody in the street who shoots at you
+bool crewFighting() { return g_war.on || g_attack.phase == Attack::Live || hit::onFoot() || law::on() || trouble::on(); }
 
 // Who the crew fights: the war's defenders, the people attacking a turf of yours (not further than 90 m off), a hit sent
-// after you (from the car while they chase you, on foot once they get out), or the police while you're wanted.
+// after you (from the car while they chase you, on foot once they get out), or the nearest of the
+// police while you're wanted and whoever in the street shoots at you.
 Ped nearestFoe(const Vector3& pos) {
     if (g_war.on) return nearestDefender(pos);
     Ped best;
     if (g_attack.phase != Attack::Live) {
         const Ped h = hit::nearest(pos, 90.f);
-        return h.valid() ? h : law::nearest(pos, 90.f);
+        if (h.valid()) return h;
+        const Ped cop = law::nearest(pos, 90.f), other = trouble::nearest(pos, 90.f);
+        if (!cop.valid() || !other.valid()) return cop.valid() ? cop : other;
+        return dist2d(pos, coords(other)) < dist2d(pos, coords(cop)) ? other : cop;
     }
     float bd = 90.f;
     for (const Ped& p : g_attack.people) {
@@ -4461,6 +4467,7 @@ float midText(float top, float height, float size) { return top + height / 2.f -
 #include "boss.h"
 #include "roots.h"
 #include "law.h"
+#include "trouble.h"
 
 namespace zombix { void start(); }  // specialists.h
 void loadMapKey();
@@ -4784,6 +4791,9 @@ enum Page {
 int g_page = PageMain, g_memberId = 0, g_armoryFor = 0;  // g_armoryFor: a recruit's id, or 0 for the standard kit
 
 #include "spots.h"
+bool hasStock(int s);      // specialists.h
+void talkMenu(int rid);
+uint64_t g_enterFrom = 0;  // the menu takes Enter from then on: it opened on one
 #include "shopkeep.h"
 #include "robbery.h"
 #include "hit.h"
@@ -5230,6 +5240,7 @@ void runMenu(int here) {
         return;
     }
     for (int vk : {VK_UP, VK_DOWN, VK_RETURN, VK_BACK}) blockGameKey(vk);
+    if (now() < g_enterFrom) g_keyEnter = false;
     std::vector<Item> items = menuItems(here);
     if (g_sel < 0 || g_sel >= int(items.size()) || !selectable(items[size_t(g_sel)])) g_sel = -1, moveSel(items, 1);
     if (g_keyUp) g_keyUp = false, moveSel(items, -1);
@@ -5439,7 +5450,7 @@ void drawHud(int here) {
         return drawPanel("FROM THE NEIGHBOURHOOD", a, b, 0xFFC94AFF);
     }
     if (const Recruit* r = g_facing ? recruitById(g_facing) : nullptr; r && r->spec >= 0)
-        return drawPanel(upper(kSpecs[r->spec].name).c_str(), r->name, r->spec == spec::Talker ? "Menu key: about those stars" : "Menu key: see what they sell", 0x22E5D4FF);
+        return drawPanel(upper(kSpecs[r->spec].name).c_str(), r->name, r->spec == spec::Talker ? "Menu key: about those stars" : "Talk to them, or menu key: what they sell", 0x22E5D4FF);
     if (here < 0) {  // the streets between your turfs are yours too
         if (g_cityHere < 0 || !g_districts[size_t(g_cityHere)].boss) return;
         const District& c = g_districts[size_t(g_cityHere)];
@@ -5745,13 +5756,17 @@ void mainFiber() {
             rob::tick();
             hit::tick();
             law::tick();
+            trouble::tick();
         }
         watchCarShooters();
         watchFighters();
-        if (!g_menuOpen) drawHud(here);  // the menu shows the same, and would overlap
-        if (now() >= g_noPlatesUntil) drawTags(), drawSpeech();
-        drawBanner(g_menuOpen);
-        drawToasts();
+        trouble::frameTick();
+        if (now() >= g_noPlatesUntil) {  // what's on screen when the map opens would stay there, over the map's own list
+            if (!g_menuOpen && !shop::g_list.open) drawHud(here);  // the menu shows the same, and both would overlap
+            drawTags(), drawSpeech();
+            drawBanner(g_menuOpen);
+            drawToasts();
+        }
         runMenu(here);
         drawShow();
         drawTyping();

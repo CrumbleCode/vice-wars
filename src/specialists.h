@@ -454,6 +454,11 @@ std::vector<Item> talkPageItems() {
     return items;
 }
 
+void talkMenu(int rid) {  // asked in a talk: the same page as the menu key gives
+    if (!withYou(rid, kTalkRange)) return;
+    g_talkTo = rid, g_page = PageTalk, g_gangPage = -1, g_sel = -1;
+    g_menuOpen = true, g_enterFrom = now() + 400;
+}
 void specialistRows(std::vector<Item>& items) {  // on the main menu: at hand without turning to them
     for (const CrewMember& c : g_crew) {
         const Recruit* r = c.deadAt ? nullptr : recruitById(c.rid);

@@ -133,6 +133,7 @@ uint32_t sprite(const std::string& name, uint32_t rgb, const std::string& text) 
     uint32_t out = 0;
     return ok(g_ui.map_sprite_add(g_ui.ctx, &s, &out), "a badge") ? out : 0;
 }
+constexpr uint32_t kSafehouse = 0xFA79D23F;  // BLIP_STYLE_SAFEHOUSE, VISE's own default
 uint32_t style(const std::string& name, uint32_t parent, uint32_t spriteHash, uint32_t colour, float scale, uint32_t category) {
     vise_gameui_map_style_v1 s{};
     s.size = sizeof(s), s.name = name.c_str(), s.parent_style = parent, s.sprite = spriteHash;
@@ -164,7 +165,7 @@ int turfsOf(const std::string& owner) {
 }
 std::string legend(const std::string& owner) {
     const int n = turfsOf(owner);
-    return ownerName(owner) + " - " + std::to_string(n) + (n == 1 ? " turf" : " turfs");
+    return ownerName(owner) + " (" + std::to_string(n) + ")";  // short: the list cuts off after some 25 letters
 }
 bool setup() {
     const std::vector<uint8_t> logo = badge(yourColour(), "VW");
@@ -200,17 +201,17 @@ bool setup() {
         if (g_row) l.group = row("vicewars_" + o, legend(o), g_row), l.turfs = turfsOf(o);
         const uint32_t s = sprite("vicewars_" + o, l.colour, l.tag);
         if (!s) return off("no badges could be made"), false;
-        // Not in our rows of the map's list: in larp 0.7.0-hotfix2, where VISE has those rows, a badge put under one wasn't
-        // drawn at all (2026-12-19); the rows stay, with their counts.
-        l.style = style("vicewars_" + o, 0, s, 0, 1.5f, 0);  // the size of the game's own icons at the usual zoom
-        l.prime = style("vicewars_" + o + "_prime", 0, s, 0, 1.9f, 0);
+        // In its gang's row of the map's list, so the list names its turfs. With the safehouse's style named as the parent:
+        // without one VISE draws a badge under its own row only, and nowhere else on the map or radar.
+        l.style = style("vicewars_" + o, kSafehouse, s, 0, 1.5f, l.group);  // the size of the game's own icons at the usual zoom
+        l.prime = style("vicewars_" + o + "_prime", kSafehouse, s, 0, 1.9f, l.group);
         if (!l.style) return off("no map styles could be made"), false;
         if (!l.prime) l.prime = l.style;
         l.area = joaat(l.circle.c_str());
         said += (said.empty() ? "" : ", ") + l.tag + " " + l.circle.substr(l.circle.rfind("style_") + 6);
         g_looks[o] = l;
     }
-    if (const uint32_t s = sprite("vicewars_attack", 0xFF2E3A, "!")) g_attackStyle = style("vicewars_attack", 0, s, 0, 2.f, 0);
+    if (const uint32_t s = sprite("vicewars_attack", 0xFF2E3A, "!")) g_attackStyle = style("vicewars_attack", kSafehouse, s, 0, 2.f, g_row);
     logf("map in our colours: %zu gangs, legend %s, hover names %s; circles: %s", g_looks.size(), g_row ? "on the map's list" : "not there",
          VW_HAS(text_key) ? "tried" : "not there", said.c_str());
     return true;

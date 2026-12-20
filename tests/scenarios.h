@@ -1588,6 +1588,25 @@ static void sTalk() {
         pressPrompt(), pick(1);
         CHECK(recruitById(rid) && recruitById(rid)->post == t.name);
         setPost(rid, "follow"), ensureFollowers(), run(3);
+        // one who sells weapons: their page of the menu
+        const int wasSpec = recruitById(rid)->spec;
+        recruitById(rid)->spec = spec::Corner;
+        for (const CrewMember& c : g_crew) if (c.rid == rid) cp = c.ped;
+        W[cp.a].pos = vec(ME().pos.x + 1.5f, ME().pos.y, ME().pos.z);
+        faceNew(cp);
+        printf("  dealer: %s\n", promptWords().c_str());
+        CHECK(promptWords() == "Weapons and orders");
+        pressPrompt();
+        CHECK(shop::g_list.open && shop::g_list.rows[0] == shop::Stock && shop::g_list.rows[1] == shop::Status);
+        const double cash = g_bank.cash;
+        W[cp.a].pos = vec(ME().pos.x + 1.5f, ME().pos.y, ME().pos.z);
+        pick(0);
+        CHECK(g_menuOpen && g_page == PageTalk && g_talkTo == rid && !shop::g_list.open);
+        g_keyEnter = true, run(0.1);  // the Enter that picked the line buys nothing
+        CHECK(std::fabs(g_bank.cash - cash) < 50);
+        g_menuOpen = false, g_page = PageMain;
+        recruitById(rid)->spec = wasSpec;
+        run(1);
     }
     // a hand for a racket of yours: somebody at a building that suits it works for it
     {
@@ -1793,7 +1812,7 @@ static void sRob() {
 namespace fakevise {
 std::map<std::string, uint32_t> styles, sprites, rows, keys;
 std::map<uint32_t, std::string> rowLabel, keyText;
-std::map<std::string, uint32_t> styleParent, styleFlags;
+std::map<std::string, uint32_t> styleParent, styleFlags, styleRow;
 std::map<std::string, std::vector<uint8_t>> pictures;
 int removedRows = 0;
 uint32_t hashOf(std::map<std::string, uint32_t>& m, const std::string& n, uint32_t base) {
@@ -1808,7 +1827,7 @@ vise_status_t VISE_CALL spriteAdd(void*, const vise_gameui_map_sprite_v1* s, uin
 }
 vise_status_t VISE_CALL styleAdd(void*, const vise_gameui_map_style_v1* s, uint32_t* out) {
     if ((s->flags & VISE_GAMEUI_MAP_STYLE_SCALE) && (s->scale < 0.5f || s->scale > 2.f)) return VISE_ERR_INVALID_ARG;
-    styleParent[s->name] = s->parent_style, styleFlags[s->name] = s->flags;
+    styleParent[s->name] = s->parent_style, styleFlags[s->name] = s->flags, styleRow[s->name] = s->flags & VISE_GAMEUI_MAP_STYLE_CATEGORY ? s->category : 0;
     *out = hashOf(styles, s->name, 0x4D53544C);
     return VISE_OK;
 }
@@ -1853,6 +1872,10 @@ static void sOverlay() {
     for (const auto& [owner, l] : overlay::g_looks) {
         printf("  %-12s #%06X %-4s %s\n", owner.c_str(), l.colour, l.tag.c_str(), fakevise::rowLabel[l.group].c_str());
         CHECK(l.style && l.prime && l.group && l.area && !l.tag.empty());
+        for (const char* size : {"", "_prime"}) {  // in its own row, and on the map outside that row too
+            const std::string name = "vicewars_" + owner + size;
+            CHECK(fakevise::styleRow[name] == l.group && fakevise::styleParent[name] != 0);
+        }
     }
     std::set<uint32_t> colours;
     for (const auto& [owner, l] : overlay::g_looks) colours.insert(l.colour);
@@ -1882,7 +1905,7 @@ static void sOverlay() {
     conquer(ti), calmDown(), run(6);
     const std::string label = fakevise::rowLabel[overlay::g_looks[kPlayerId].group];
     printf("  legend: %s\n", label.c_str());
-    CHECK(label.find(std::to_string(before + 1) + " turfs") != std::string::npos && fakevise::removedRows >= 1);
+    CHECK(label.find("(" + std::to_string(before + 1) + ")") != std::string::npos && fakevise::removedRows >= 1);
     CHECK(g_turfs[size_t(ti)].dotBlip != 0 && overlay::g_names[size_t(ti)].text.find("yours") != std::string::npos);
     // the pictures, to look at
     for (const auto& [name, px] : fakevise::pictures) writePicture(g_dataDir + L"\\badge-" + widen(name) + L".ppm", px);
@@ -2108,6 +2131,61 @@ static void sLaw() {
     CHECK(!law::on() && !law::g_was.on && back == int(g_crew.size()));
 }
 
+static void sTrouble() {
+    run(4);
+    calmDown();
+    while (!g_roster.empty()) fire(g_roster.back().id);
+    for (int i = 0; i < 3; ++i) hire(0);
+    run(10);
+    CHECK(g_crew.size() >= 2);
+    const Vector3 at = coords(me());
+    auto onHim = [](uint64_t who) {
+        int n = 0;
+        for (const CrewMember& c : g_crew) n += W[c.ped.a].target == who || W[c.ped.a].walkTo == who;
+        return n;
+    };
+    const uint64_t owner = add(KPed, vec(at.x + 20.f, at.y, at.z), 0);  // you took his car
+    W[owner].hp = 1000000, W[owner].civ = true;
+    run(3);
+    CHECK(!trouble::on() && onHim(owner) == 0);  // he only stands there
+    W[owner].fists = true, W[owner].target = kMe;
+    run(15);
+    CHECK(!trouble::on() && onHim(owner) == 0);  // no weapon in hand
+    ME().hitBy.clear();
+    for (const CrewMember& c : g_crew) W[c.ped.a].hitBy.clear();
+    W[owner].target = 0, W[owner].fists = false;
+    run(2);
+    CHECK(!trouble::on());  // armed, and leaves you alone
+    W[owner].target = kMe;
+    for (int i = 0; i < 60 && !trouble::on(); ++i) run(1);
+    run(3);
+    printf("  he shoots: foes %zu, crew on him %d of %zu\n", trouble::g_foes.size(), onHim(owner), g_crew.size());
+    CHECK(trouble::on() && onHim(owner) >= 1);
+    W[owner].target = 0;
+    for (const CrewMember& c : g_crew) W[c.ped.a].target = 0;
+    run(26);
+    CHECK(!trouble::on());  // he stopped
+    W[owner].target = kMe;
+    for (int i = 0; i < 60 && !trouble::on(); ++i) run(1);
+    CHECK(trouble::on());  // and starts again
+    W[owner].hp = 0;
+    run(4);
+    int back = 0;
+    for (const CrewMember& c : g_crew) back += c.following;
+    printf("  he is down: %d of %zu back with you\n", back, g_crew.size());
+    CHECK(!trouble::on() && back == int(g_crew.size()));
+    const uint64_t other = add(KPed, vec(at.x + 20.f, at.y, at.z), 0), prey = add(KPed, vec(at.x + 45.f, at.y, at.z), 0);
+    W[other].hp = W[prey].hp = 1000000, W[other].target = prey, W[prey].civ = true;
+    run(20);
+    CHECK(!trouble::on());  // shoots at somebody else, the other way
+    W.erase(other), W.erase(prey);
+    const uint64_t cop = add(KPed, vec(at.x + 20.f, at.y, at.z), 0);  // an officer is law.h's
+    W[cop].hp = 1000000, W[cop].target = kMe, g_relGroup[cop] = law::kPolice;
+    run(20);
+    CHECK(!trouble::on());
+    W.erase(cop);
+}
+
 static void sHit() {
     run(4);
     calmDown();
@@ -2248,6 +2326,7 @@ static void scenario(const std::string& name) {
         return;
     }
     if (name == "law") return sLaw();
+    if (name == "trouble") return sTrouble();
     if (name == "roots") return sRoots();
     if (name == "spots") return sSpots();
     if (name == "shops") return sShops();

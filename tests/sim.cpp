@@ -25,7 +25,7 @@ struct Ent {
     Vector3 pos{}, goal{};
     float h = 0, speed = 0;
     int hp = 200, maxHp = 200;
-    bool mission = false, shooting = false, civ = false;
+    bool mission = false, shooting = false, civ = false, fists = false;
     uint64_t car = 0, target = 0;
     int seat = -2;
     uint64_t leaveAt = 0;  // getting out takes a moment, and another order meanwhile calls it off
@@ -138,7 +138,7 @@ uint64_t* nativeCall() {
         case id::GET_MAX_WANTED_LEVEL: g_ret[0] = uint64_t(g_maxStars); break;
         case id::SET_MAX_WANTED_LEVEL: g_maxStars = I(0); break;
         case 0xF6740262543ACD06ull: g_ret[0] = uint64_t(g_stars); break;
-        case 0xF5C1568E3496F097ull: g_ret[0] = g_armed; break;  // IS_PED_ARMED
+        case 0xF5C1568E3496F097ull: g_ret[0] = g_arg[0] == kMe || !e ? g_armed : !e->fists; break;  // IS_PED_ARMED
         case 0x6D738559B1B46693ull: g_stars = 0; break;
         case 0x88C97E5E37D82C5Full: g_stars = I(2); break;
         case id::BLIP_ADD_FOR_RADIUS: case id::BLIP_ADD_FOR_COORDS:
@@ -318,6 +318,7 @@ static void worldStep() {
         if (d > 25.f && !e.car) e.pos.x += (tp.x - ep.x) / d * 5.f * dt, e.pos.y += (tp.y - ep.y) / d * 5.f * dt;
         else if (R() % 12 == 0) {
             e.shooting = true;
+            e.h = std::atan2(-(tp.x - ep.x), tp.y - ep.y);
             if (R() % 3 == 0) {
                 t->hitBy.insert(w.first);
                 if (e.target != kMe || !g_god) t->hp -= 30;

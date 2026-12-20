@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.0 (2026-12-20)
+
+- Your crew takes on somebody in the street who opens fire on you or them, like the owner of a car you took. Only that
+  person: a bystander, somebody who runs or somebody who only throws punches is left alone. Once they're down or gone, your
+  crew is back at your side.
+- Crew who sell weapons: talk to them with the game's own prompt and ask "What are you selling?" for their page of the
+  menu. The menu key still does the same.
+- The Vice Wars row of the map's list: open a gang there and it lists that gang's turfs; before, it was empty. The names
+  are shorter, so the number of turfs is no longer cut off.
+- The panel with the turf you're on no longer stays on screen over the map's list, nor behind the list of a talk.
+- Your crew gets the time to step out of a full car; the last one used to be put beside you when it took over 3.5 seconds,
+  or when you opened the map meanwhile.
+
 ## 1.0.3 (2026-12-20)
 
 - Weapons work again with VISE. The ViceHook that comes with VISE refuses every weapon on this version of the game, so the

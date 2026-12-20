@@ -79,7 +79,7 @@ enum Choice {
     Business, Seen, Who, Protect, Need, Pay, Hire,  // at a business
     Shake,                                          // a business on a rival's street: the till, or else
     Moving, Quiet,                                  // a fence
-    Status, GuardHere, Follow, GoHome, Promote,     // your crew
+    Stock, Status, GuardHere, Follow, GoHome, Promote,  // your crew (Stock: one who sells weapons)
     Boss, Scram, Take,                              // a rival's people on their street
     Palm, Word,                                     // a cop
     Fav0, Fav1, Refuse,                             // somebody from the neighbourhood with a favour to ask
@@ -120,6 +120,7 @@ std::string wordsFor(Choice c) {
         case Hire: return g_hireKind >= 0 ? "Work for our " + lowerAll(kRackets[g_hireKind].name) : "Work for us";
         case Moving: return "What's moving?";
         case Quiet: return "Keep it between us";
+        case Stock: return "What are you selling?";
         case Status: return "How are you holding up?";
         case GuardHere: return "Guard this turf";
         case Follow: return "Come with me";
@@ -143,7 +144,11 @@ std::string wordsFor(Choice c) {
         case Open:
             switch (g_kind) {
                 case KShop: case KFence: return "Talk business";
-                case KCrew: case KGuard: return "Orders";
+                case KCrew: {
+                    const Recruit* r = recruitById(g_onRid);
+                    return r && hasStock(r->spec) ? "Weapons and orders" : "Orders";
+                }
+                case KGuard: return "Orders";
                 case KFavour: return "What do you need?";
                 default: return "Have a word";
             }
@@ -197,7 +202,8 @@ std::vector<Choice> choicesFor() {
         case KCrew: {
             const Recruit* r = recruitById(g_onRid);
             if (!r) break;
-            v = {Status};
+            if (hasStock(r->spec)) v.push_back(Stock);
+            v.push_back(Status);
             const Turf* t = onTurf();
             if (t && mine(*t) && !t->safe) v.push_back(GuardHere);
             if (r->rank + 1 < kCrewRankCount && earned(*r, r->rank + 1) && seatFree(r->rank + 1)) v.push_back(Promote);
@@ -557,6 +563,7 @@ void answerCrew(Choice c) {
     if (!r) return;
     const int rid = r->id;
     switch (c) {
+        case Stock: talkMenu(rid); break;
         case Status: {
             const int l = loyaltyLevel(*r);
             char line[200];

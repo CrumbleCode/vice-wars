@@ -145,6 +145,7 @@ Wars says so at the start.
 
 ## Playing
 
+- Somebody in your crew who sells weapons: talk to them with the game's own prompt and ask what they're selling.
 - Standing on a turf of your own, the menu key opens that turf: rackets, security, stash, guards and base. Someone waiting
   for you with a favour? Walk up to them and press the same key.
 - Standing in a turf shows its owner in the panel on the left. In a rival's turf, open the menu and choose
