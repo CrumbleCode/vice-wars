@@ -36,7 +36,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "1.0.1";
+constexpr const char* kVersion = "1.0.2";
 
 // ---- Natives (64-bit ids, game 1.0.2.1) -------------------------------------------------------------------------
 namespace id {
@@ -439,6 +439,7 @@ struct Config {
     std::string paintKey;
     int paint = 0;    // kPaints: the colour of the gang's cars, from the key (loadTags)
     bool carShow = false;  // [debug] car_show=1: every car of the game, to look at
+    bool turfTools = false;  // [debug] turf_tools=1: the menu can add a turf where you stand, or give every turf back
     bool carShowPlay = false;  // car_show=2: and they all play by themselves, 25 s after the game is loaded
     bool shopProbe = false;  // [debug] shop_probe=1: the log says what the game tells about the shops you can rob near you (spots.h)
     std::string goTo;        // [debug] go_to=<turf>: once loaded, you stand by that turf's first business that pays (for testing)
@@ -483,7 +484,7 @@ void loadConfig() {
                    "; stars you get a few seconds after a war you survive: the police come to look (0 = none)\n"
                    "police_after=2\n"
                    "; turfs further off than this many metres have no circle on the game's map (0: all 142, with a dot for each at the\n"
-                   "; edge of the minimap); the mod's own turf map and district list always have them\n"
+                   "; edge of the minimap); the district list always has them\n"
                    "map_range=1500\n"
                    "; defenders alive at once; 4 leaves each gang its own number (at_once in gangs\\<gang>.ini), 5 adds one to all\n"
                    "max_alive=4\n"
@@ -513,6 +514,7 @@ void loadConfig() {
     g_cfg.tag = tidy(iniString(ini, L"player", L"tag", ""), 4);
     g_cfg.paintKey = iniString(ini, L"player", L"paint", "none");
     g_cfg.carShow = GetPrivateProfileIntW(L"debug", L"car_show", 0, ini.c_str()) != 0;
+    g_cfg.turfTools = GetPrivateProfileIntW(L"debug", L"turf_tools", 0, ini.c_str()) != 0;
     g_cfg.carShowPlay = GetPrivateProfileIntW(L"debug", L"car_show", 0, ini.c_str()) == 2;
     g_cfg.shopProbe = GetPrivateProfileIntW(L"debug", L"shop_probe", 0, ini.c_str()) != 0;
     g_cfg.goTo = iniString(ini, L"debug", L"go_to", "");
@@ -666,6 +668,7 @@ struct Spot {
     bool hired = false;         // on yours: works for a racket of yours there, as if it stood right by it (shopkeep.h)
     int askFor = 0;             // on yours: what they asked you for, until askUntil
     uint64_t askUntil = 0, helpedUntil = 0;
+    uint64_t shakenUntil = 0;   // on a rival's turf: you emptied its till, and it's empty until then (shopkeep.h)
 };
 struct Turf {
     std::string name;
@@ -1059,6 +1062,7 @@ void loadTurfs() {
 // new map that isn't yours yet, with its stash, so nobody has fewer turfs after the upgrade. Runs once: the old name leaves
 // the save. Turfs a gang held there simply go back to whoever the new map gives them.
 int g_movedTurfs = 0;
+std::wstring g_saveFrom;  // the folder the save was copied from at the start (takeSaveAlong)
 void saveOwner(Turf& t);
 std::string utf8Of(const std::wstring& w) {
     char out[1024];
@@ -1705,7 +1709,8 @@ float stashRoom(const Turf& t);
 void bagmanMinute();  // these four: roots.h
 void rootsMinute(int here);
 namespace rob { void minute(int here); }
-namespace hit { void minute(); void tick(); bool onFoot(); Ped nearest(const Vector3& at, float within); }  // robbery.h
+namespace hit { void minute(); void tick(); bool onFoot(); bool going(); Ped nearest(const Vector3& at, float within); void start(const Gang& g, bool force); }  // hit.h
+namespace law { bool on(); Ped nearest(const Vector3& at, float within); void tick(); }  // law.h: the police, while you're wanted
 void countEarned(Turf& t, double v);
 void rootsHeld(Turf& t, bool fought);
 void rootsLost(Turf& t);
@@ -4221,14 +4226,18 @@ Ped nearestDefender(const Vector3& pos) {
     return best;
 }
 
-bool crewFighting() { return g_war.on || g_attack.phase == Attack::Live || hit::onFoot(); }  // hit.h: a hit you fight out of the car
+// hit.h: a hit you fight out of the car; law.h: the police, while you're wanted
+bool crewFighting() { return g_war.on || g_attack.phase == Attack::Live || hit::onFoot() || law::on(); }
 
-// Who the crew fights: the war's defenders, the people attacking a turf of yours (not further than 90 m off), or a hit sent
-// after you (from the car while they chase you, on foot once they get out).
+// Who the crew fights: the war's defenders, the people attacking a turf of yours (not further than 90 m off), a hit sent
+// after you (from the car while they chase you, on foot once they get out), or the police while you're wanted.
 Ped nearestFoe(const Vector3& pos) {
     if (g_war.on) return nearestDefender(pos);
     Ped best;
-    if (g_attack.phase != Attack::Live) return hit::nearest(pos, 90.f);
+    if (g_attack.phase != Attack::Live) {
+        const Ped h = hit::nearest(pos, 90.f);
+        return h.valid() ? h : law::nearest(pos, 90.f);
+    }
     float bd = 90.f;
     for (const Ped& p : g_attack.people) {
         if (!exists(p) || isKilled(p)) continue;
@@ -4414,6 +4423,7 @@ float midText(float top, float height, float size) { return top + height / 2.f -
 #include "ranks.h"
 #include "boss.h"
 #include "roots.h"
+#include "law.h"
 
 namespace zombix { void start(); }  // specialists.h
 void loadMapKey();
@@ -4712,62 +4722,6 @@ void resetTurfs() {
 
 std::string districtLine(const District& d);
 Item powerRow(int district);
-bool g_turfMap = false;  // the menu's turf map is open
-
-// The turf map's background: our own survey of the ground, made while you play (nothing is read from the game's
-// files). The world is cut into 20 m cells; each tick a few unknown cells near you are probed: water (the water's
-// surface above the ground), road, or land. Kept in TurfWar\mapcache.txt, so the map fills in as you explore.
-namespace survey {
-constexpr float kCell = 20.f;
-enum : uint8_t { Unknown = 0, Water = 1, Land = 2, Road = 3 };
-std::unordered_map<int64_t, uint8_t> g_cells;
-bool g_loaded = false, g_dirty = false;
-int64_t key(int ix, int iy) { return (int64_t(ix) << 32) ^ int64_t(uint32_t(iy)); }
-uint8_t at(int ix, int iy) {
-    const auto it = g_cells.find(key(ix, iy));
-    return it == g_cells.end() ? Unknown : it->second;
-}
-std::wstring path() { return g_dataDir + L"\\mapcache.txt"; }
-void load() {
-    g_loaded = true;
-    if (FILE* f = _wfopen(path().c_str(), L"r")) {
-        int ix, iy, t;
-        while (fscanf(f, "%d %d %d", &ix, &iy, &t) == 3) g_cells[key(ix, iy)] = uint8_t(t);
-        fclose(f);
-    }
-    logf("map survey: %zu cells known", g_cells.size());
-}
-void save() {
-    if (!g_dirty) return;
-    g_dirty = false;
-    if (FILE* f = _wfopen(path().c_str(), L"w")) {
-        for (const auto& c : g_cells) fprintf(f, "%d %d %d\n", int(c.first >> 32), int(int32_t(uint32_t(c.first))), int(c.second));
-        fclose(f);
-    }
-}
-// Probe up to 24 unknown cells within 220 m of you (the ground further out may not be loaded).
-void tick() {
-    if (!g_loaded) load();
-    const Ped p = me();
-    if (!p.valid()) return;
-    const Vector3 at0 = coords(p);
-    for (int n = 0, tries = 0; n < 24 && tries < 80; ++tries) {
-        const float a = frand(0.f, 6.2831853f), r = 220.f * std::sqrt(frand(0.f, 1.f));
-        const int ix = int(std::floor((at0.x + std::cos(a) * r) / kCell)), iy = int(std::floor((at0.y + std::sin(a) * r) / kCell));
-        if (at(ix, iy) != Unknown) continue;
-        const Vector3 c = vec((float(ix) + 0.5f) * kCell, (float(iy) + 0.5f) * kCell, at0.z);
-        float gz;
-        if (!groundZ(c.x, c.y, at0.z + 120.f, &gz)) continue;  // not loaded: try later
-        alignas(16) float wz[4] = {};
-        const bool water = WATER::GET_WATER_HEIGHT(vec(c.x, c.y, gz + 50.f), reinterpret_cast<Any>(wz)) && wz[0] > gz + 0.3f;
-        uint8_t t = water ? Water : Land;
-        if (!water && PATHFIND::IS_POINT_ON_ROAD(vec(c.x, c.y, gz + 0.5f), Entity{})) t = Road;
-        g_cells[key(ix, iy)] = t;
-        g_dirty = true;
-        ++n;
-    }
-}
-}  // namespace survey
 
 namespace overlay { uint32_t colourOf(const std::string& owner); }
 // Our own colour for an owner: as on the game's map when Vice Wars colours it (overlay.h); else your crew aqua, each gang
@@ -4781,112 +4735,6 @@ uint32_t ownerColour(const std::string& owner) {
     return 0x9B8DB8FF;
 }
 
-// The turf map: the turfs within 1.5 km of you (or else around the nearest one), drawn to scale as circles of
-// strips (the overlay has rectangles only), each with its name; you as a white square; a legend underneath.
-void drawTurfMap(float px, float py, float pw, float ph) {
-    drawRect(px, py, pw, ph, 0x0D0A1AEB);
-    drawRect(px, py, pw, 0.004f, 0xFF2E88FF);
-    drawText("TURF MAP", px + 0.012f, py + 0.012f, 0.017f, 0x22E5D4FF, 0);
-    const Vector3 at = coords(me());
-    int nearest = -1;
-    float best = 1e9f;
-    for (size_t i = 0; i < g_turfs.size(); ++i) {
-        const float d = dist2d(at, g_turfs[i].center);
-        if (d < best) best = d, nearest = int(i);
-    }
-    if (nearest < 0) return;
-    const Vector3 focus = best < 1500.f ? at : g_turfs[size_t(nearest)].center;
-    std::vector<size_t> shown;
-    float minX = focus.x, maxX = focus.x, minY = focus.y, maxY = focus.y;
-    for (size_t i = 0; i < g_turfs.size(); ++i) {
-        const Turf& t = g_turfs[i];
-        if (dist2d(t.center, focus) > 1500.f) continue;
-        shown.push_back(i);
-        minX = std::min(minX, t.center.x - t.radius), maxX = std::max(maxX, t.center.x + t.radius);
-        minY = std::min(minY, t.center.y - t.radius), maxY = std::max(maxY, t.center.y + t.radius);
-    }
-    const float aspect = windowAspect(), top = py + 0.045f, legendH = 0.035f;
-    const float areaW = pw - 0.03f, areaH = ph - 0.06f - legendH;
-    const float spanX = std::max(maxX - minX, 100.f), spanY = std::max(maxY - minY, 100.f);
-    const float kx = std::min(areaW / spanX, areaH / (spanY * aspect)), ky = kx * aspect;  // metres to screen units
-    const float ox = px + 0.015f + (areaW - spanX * kx) / 2.f, oy = top + (areaH - spanY * ky) / 2.f;
-    auto sx = [&](float x) { return ox + (x - minX) * kx; };
-    auto sy = [&](float y) { return oy + (maxY - y) * ky; };
-    // Background: the surveyed cells, a row at a time, runs of the same kind drawn as one rectangle.
-    {
-        const int ix0 = int(std::floor(minX / survey::kCell)), ix1 = int(std::floor(maxX / survey::kCell));
-        const int iy0 = int(std::floor(minY / survey::kCell)), iy1 = int(std::floor(maxY / survey::kCell));
-        const float cw = survey::kCell * kx, chh = survey::kCell * ky;
-        for (int iy = iy0; iy <= iy1; ++iy) {
-            int run = ix0;
-            uint8_t kind = survey::at(ix0, iy);
-            for (int ix = ix0 + 1; ix <= ix1 + 1; ++ix) {
-                const uint8_t k = ix <= ix1 ? survey::at(ix, iy) : 255;
-                if (k == kind) continue;
-                if (kind != survey::Unknown) {
-                    const uint32_t col = kind == survey::Water ? 0x16124AFF : kind == survey::Road ? 0x5A5280FF : 0x2C2650FF;
-                    const float x0 = std::max(sx(float(run) * survey::kCell), px + 0.004f);
-                    const float x1 = std::min(sx(float(ix) * survey::kCell), px + pw - 0.004f);
-                    const float y0 = sy(float(iy + 1) * survey::kCell);
-                    if (x1 > x0 && y0 >= top && y0 + chh <= py + ph - legendH) drawRect(x0, y0, x1 - x0, chh + 0.0004f, col);
-                }
-                run = ix, kind = k;
-            }
-        }
-        (void)cw;
-    }
-    for (size_t i : shown) {
-        const Turf& t = g_turfs[i];
-        const uint32_t c = ownerColour(t.owner);
-        const float cx = sx(t.center.x), cy = sy(t.center.y), rx = t.radius * kx, ry = t.radius * ky;
-        const int strips = std::clamp(int(ry * 900.f), 8, 28);
-        for (int k = 0; k < strips; ++k) {
-            const float v = -1.f + (float(k) + 0.5f) * 2.f / float(strips), half = rx * std::sqrt(1.f - v * v);
-            const float y0 = cy + v * ry - ry / float(strips), hh = ry * 2.f / float(strips) + 0.0004f;
-            drawRect(cx - half, y0, half * 2.f, hh, (c & 0xFFFFFF00u) | 0x58);
-            const float edge = std::max(0.0018f, half * 0.12f);  // a brighter rim
-            drawRect(cx - half, y0, edge, hh, (c & 0xFFFFFF00u) | 0xE0);
-            drawRect(cx + half - edge, y0, edge, hh, (c & 0xFFFFFF00u) | 0xE0);
-        }
-        const bool war = g_war.on && g_war.turf == int(i);
-        const bool room = shown.size() <= 14 || dist2d(t.center, focus) < 450.f;  // in the city the names would run into each other
-        if (room || war) drawText(t.name.c_str(), cx, midText(cy, 0.f, 0.0135f), 0.0135f, war ? 0xFF4747FF : 0xF5EFFFFF, 1);
-    }
-    for (size_t di = 0; di < g_districts.size(); ++di) {  // a district's name over the top of its turfs
-        float sum = 0.f, high = -1e9f;
-        int n = 0;
-        for (size_t i : shown)
-            if (g_turfs[i].district == int(di)) sum += g_turfs[i].center.x, high = std::max(high, g_turfs[i].center.y + g_turfs[i].radius), ++n;
-        if (!n) continue;
-        const District& d = g_districts[di];
-        const std::string label = d.name + (d.need ? "  " + districtLine(d) : "");
-        drawText(label.c_str(), sx(sum / float(n)), std::max(top - 0.004f, sy(high) - 0.020f), 0.0150f, d.boss ? 0x22E5D4FF : 0xFFC94AFF, 1);
-    }
-    {  // you: a white square, with a pink dot where you look
-        const float ux = sx(at.x), uy = sy(at.y), look = camHeading();
-        drawRect(ux - 0.004f, uy - 0.004f * aspect, 0.008f, 0.008f * aspect, 0xFFFFFFFF);
-        const float dx = -std::sin(look) * 0.011f, dy = -std::cos(look) * 0.011f * aspect;
-        drawRect(ux + dx - 0.0025f, uy + dy - 0.0025f * aspect, 0.005f, 0.005f * aspect, 0xFF2E88FF);
-        drawText("YOU", ux, uy + 0.008f * aspect, 0.012f, 0xFFFFFFFF, 1);
-    }
-    // scale bar: 250 m
-    {
-        const float bx = px + pw - 0.015f - 250.f * kx, byy = py + 0.022f;
-        drawRect(bx, byy, 250.f * kx, 0.003f, 0xF5EFFFC0);
-        drawText("250 m", bx + 125.f * kx, byy + 0.005f, 0.012f, 0xF5EFFFC0, 1);
-        drawText("N ^", bx - 0.02f, byy - 0.006f, 0.013f, 0xF5EFFFC0, 1);
-    }
-    // legend
-    float lx = px + 0.012f;
-    const float ly = py + ph - legendH + 0.008f;
-    auto chip = [&](const std::string& owner, const std::string& name) {
-        drawRect(lx, ly + 0.003f, 0.010f, 0.010f * aspect, ownerColour(owner));
-        drawText(name.c_str(), lx + 0.014f, midText(ly + 0.003f, 0.010f * aspect, 0.0135f), 0.0135f, 0xF5EFFFD0, 0);
-        lx += 0.024f + textWidth(name, 0.0135f);
-    };
-    chip(kPlayerId, g_cfg.playerGang);
-    for (const Gang& g : g_gangs) chip(g.id, g.name);
-}
 
 int g_gangPage = -1;  // the rival whose page is open in the menu
 enum Page {
@@ -5166,10 +5014,6 @@ std::vector<Item> menuItems(int here) {
         items.push_back(info("Not in a turf", "find one on the map"));
     }
 
-    items.push_back(action(g_turfMap ? "Close the turf map" : "Turf map",
-                           "Every turf near you in its owner's colour, with its name. You are the white square.",
-                           [] { g_turfMap = !g_turfMap; }));
-
     if (g_cityHere >= 0 && g_cityHere < int(g_districts.size())) {  // the district you're in, and who is in charge
         const District& d = g_districts[size_t(g_cityHere)];
         items.push_back(header("DISTRICT: " + upper(d.name)));
@@ -5178,24 +5022,13 @@ std::vector<Item> menuItems(int here) {
                                [] { g_district = g_cityHere, g_page = PageDistrict; }, d.boss ? "" : "you " + districtLine(d)));
     }
 
-    items.push_back(header("GANG"));
-    items.push_back(action("Unlock board", "Eight branches to spend street cred on, in any order: crew, specialists, weapons, cars, money, services, turfs and style.",
-                           [] { g_page = PageBoard; },
-                           std::to_string(nodesOwned()) + "/" + std::to_string(int(node::Count)) + (nodesToBuy() ? "  !" : "")));
-    items.push_back(action("Districts", "Hold every turf in a district and you run it: more income and a perk for the whole gang, and rivals who want it back.",
-                           [] { g_page = PageDistricts; }, std::to_string(g_bosses) + " run by you"));
-    items.push_back(action("The trade", "What your grow houses, labs, presses and docks make sells on your own strips and in your nightlife, for more.",
-                           [] { g_page = PageBusiness; }, tradeTag()));
-    items.push_back(info("Income", perMinute(totalRate()) + ", wages " + money(wagesPerMinute())));
-    if (const int next = rankIndex() + 1; next < int(g_eco.ranks.size()))
-        items.push_back(info("Next: " + g_eco.ranks[size_t(next)].name,
-                             std::to_string(g_bank.lifetime) + "/" + std::to_string(g_eco.ranks[size_t(next)].cred) + " cred earned"));
-    items.push_back(action("Your gang", "Its name, its tag on the walls, its cars and their paint, and its colour on the map.", [] { g_page = PageGang; }, gangTag()));
+    // CREW first: your car on top (most used), then your people.
+    items.push_back(header("CREW"));
     if (const int c = gangCar(); c >= 0)
         items.push_back(nodeGated(action(std::string("Call your ") + kCars[c].name, "Your gang's car, on the road nearest you.", [c] { callRide(c); }, rideTag(c)), node::None, ridePrice(c)));
-    items.push_back(action(gangCar() >= 0 ? "Call another car" : "Call a ride", "Have a car brought to the road nearest you.", [] { g_page = PageRides; }));
-
-    items.push_back(header("CREW"));
+    else
+        items.push_back(action("Call a car", "Have a car brought to the road nearest you. Pick one as your gang's car (Your gang) and it's here, at the top.",
+                               [] { g_page = PageRides; }));
     char crewCount[64];
     snprintf(crewCount, sizeof(crewCount), "%d/%d with you  |  %zu in the gang", crewAlive(), crewLimit(), g_roster.size());
     items.push_back(info(g_cfg.playerGang, crewCount));
@@ -5212,6 +5045,22 @@ std::vector<Item> menuItems(int here) {
     if (crewAlive() > 0)
         items.push_back(action("Send everyone home", "Everyone with you goes to reserve: no wages.", [] { dismissCrew(); }));
 
+    // GANG: another car, then how the gang is doing, then what you set for it.
+    items.push_back(header("GANG"));
+    if (gangCar() >= 0) items.push_back(action("Call another car", "Have a car brought to the road nearest you.", [] { g_page = PageRides; }));
+    items.push_back(info("Income", perMinute(totalRate()) + ", wages " + money(wagesPerMinute())));
+    if (const int next = rankIndex() + 1; next < int(g_eco.ranks.size()))
+        items.push_back(info("Next: " + g_eco.ranks[size_t(next)].name,
+                             std::to_string(g_bank.lifetime) + "/" + std::to_string(g_eco.ranks[size_t(next)].cred) + " cred earned"));
+    items.push_back(action("Districts", "Hold every turf in a district and you run it: more income and a perk for the whole gang, and rivals who want it back.",
+                           [] { g_page = PageDistricts; }, std::to_string(g_bosses) + " run by you"));
+    items.push_back(action("The trade", "What your grow houses, labs, presses and docks make sells on your own strips and in your nightlife, for more.",
+                           [] { g_page = PageBusiness; }, tradeTag()));
+    items.push_back(action("Unlock board", "Eight branches to spend street cred on, in any order: crew, specialists, weapons, cars, money, services, turfs and style.",
+                           [] { g_page = PageBoard; },
+                           std::to_string(nodesOwned()) + "/" + std::to_string(int(node::Count)) + (nodesToBuy() ? "  !" : "")));
+    items.push_back(action("Your gang", "Its name, its tag on the walls, its cars and their paint, and its colour on the map.", [] { g_page = PageGang; }, gangTag()));
+
     items.push_back(header("DEFENSE"));
     items.push_back(info("Intel", kIntel[g_intel].name));
     if (g_intel + 1 < kIntelCount) {
@@ -5221,25 +5070,6 @@ std::vector<Item> menuItems(int here) {
                                [] { buyIntel(g_intel + 1); }, money(l.cash) + " + " + std::to_string(l.cred) + " cred"),
                               l.rank, l.cash, l.cred));
     }
-
-    if (g_cfg.testAttacks && g_attack.phase == Attack::None && openTurfCount() > 0)
-        items.push_back(action("Test: a raid", "A rival comes for your nearest turf: warning, red dot, then the attack. (TurfWar.ini [debug] test_attacks=1)",
-                               [] { planAttack(Force::Raid); }));
-    if (g_cfg.testAttacks && g_attack.phase == Attack::None && openTurfCount() > 0)
-        items.push_back(action("Test: a drive-by", "A rival car comes past your nearest turf, shooting from the windows, after a 30 s warning.",
-                               [] { planAttack(Force::DriveBy); }));
-    if (g_cfg.testAttacks && g_attack.phase == Attack::None && !g_war.on && !hit::going())
-        items.push_back(action("Test: a hit", "The gang that likes you least sends a car after you now: it comes up from behind and tries to run you off the road.",
-                               [] { hit::test(); }));
-
-    if (g_cfg.testAttacks && g_attack.phase == Attack::None && g_reclaim.district < 0 && managed(here)) {
-        const District* d = districtOf(g_turfs[size_t(here)]);
-        if (d && d->boss)
-            items.push_back(action("Test: they want it back", "The old owners of this district come for it, a few raids in a row.",
-                                   [here] { startReclaim(g_turfs[size_t(here)].district); }));
-    }
-
-    if (g_cfg.carShow) items.push_back(action("Showroom", "Every car of the game in front of you, one by one. (TurfWar.ini [debug] car_show=1)", [] { g_page = PageShow; }));
 
     items.push_back(header("RIVALS"));
     for (const Gang& g : g_gangs) {
@@ -5258,13 +5088,30 @@ std::vector<Item> menuItems(int here) {
                                std::to_string(held) + " turfs"));
     }
 
-    items.push_back(header("TURFS"));
-    items.push_back(action("Add turf here", "Adds a 50 m turf where you stand to turfs.txt. Rename it there.",
-                           [] { addTurfHere(); }));
-    items.push_back(action("Reset all turfs", "Every turf goes back to its first owner from turfs.txt, and what you built there is gone.",
-                           [] {
-                               if (sure("give up every turf")) resetTurfs();
-                           }));
+    // For testing only, never in a player's menu: TurfWar.ini [debug] test_attacks=1, car_show=1, turf_tools=1.
+    const bool tests = g_cfg.testAttacks || g_cfg.carShow || g_cfg.turfTools;
+    if (tests) items.push_back(header("TESTING"));
+    if (g_cfg.testAttacks && g_attack.phase == Attack::None && openTurfCount() > 0) {
+        items.push_back(action("Test: a raid", "A rival comes for your nearest turf: warning, red dot, then the attack.", [] { planAttack(Force::Raid); }));
+        items.push_back(action("Test: a drive-by", "A rival car comes past your nearest turf, shooting from the windows, after a 30 s warning.",
+                               [] { planAttack(Force::DriveBy); }));
+    }
+    if (g_cfg.testAttacks && g_attack.phase == Attack::None && !g_war.on && !hit::going())
+        items.push_back(action("Test: a hit", "The gang that likes you least sends a car after you now: it comes up from behind and tries to run you off the road.",
+                               [] { hit::test(); }));
+    if (g_cfg.testAttacks && g_attack.phase == Attack::None && g_reclaim.district < 0 && managed(here)) {
+        const District* d = districtOf(g_turfs[size_t(here)]);
+        if (d && d->boss)
+            items.push_back(action("Test: they want it back", "The old owners of this district come for it, a few raids in a row.",
+                                   [here] { startReclaim(g_turfs[size_t(here)].district); }));
+    }
+    if (g_cfg.carShow) items.push_back(action("Showroom", "Every car of the game in front of you, one by one.", [] { g_page = PageShow; }));
+    if (g_cfg.turfTools) {
+        items.push_back(action("Add turf here", "Adds a 50 m turf where you stand to turfs.txt. Rename it there.", [] { addTurfHere(); }));
+        items.push_back(action("Reset all turfs", "Every turf goes back to its first owner from turfs.txt, and what you built there is gone.", [] {
+            if (sure("give up every turf")) resetTurfs();
+        }));
+    }
 
     items.push_back(header("SETTINGS"));
     items.push_back(action("Menu key",
@@ -5476,15 +5323,19 @@ void runMenu(int here) {
              x + 0.012f, midText(y + h, 0.045f, 0.014f), 0.014f, kGrey, 0);
 
     // What the selected row does: a box to the right of the menu, level with the row, kept on screen.
-    if (g_page != PageMain) g_turfMap = false;  // on the other pages it would cover what you build
     if (g_gangPage >= 0) drawGangLore(x + w + 0.006f, y);
-    else if (g_page == PageDistrict && !g_turfMap) drawDistrictCard(x + w + 0.006f, y);
-    else if (g_page == PageBusiness && !g_turfMap) drawTradeCard(x + w + 0.006f, y);
-    else if (g_turfMap) drawTurfMap(x + w + 0.006f, y, 0.97f - (x + w + 0.006f), 0.88f);
-    else if (!desc.empty() && selY >= 0.f) {
+    else if (g_page == PageDistrict) drawDistrictCard(x + w + 0.006f, y);
+    else if (g_page == PageBusiness) drawTradeCard(x + w + 0.006f, y);
+    else if (!desc.empty() && selY >= 0.f || g_page == PageTurf && managed(here)) {
         const std::vector<std::string> lines = wrap(desc, 48);
-        const float lh = 0.021f, bh = 0.016f + lh * float(lines.size()), bw = 0.21f, bx = x + w + 0.006f;
-        const float by = std::min(selY, 0.97f - bh);
+        const float lh = 0.021f, bh = 0.016f + lh * float(lines.size()), bw = 0.21f;
+        float bx = x + w + 0.006f, by = std::min(selY, 0.97f - bh);
+        if (g_page == PageTurf && managed(here)) {  // the turf's card on top; what the row does under it, or beside it
+            const float bottom = drawTurfCard(bx, y, size_t(here));
+            if (desc.empty() || selY < 0.f) return;
+            if (std::max(selY, bottom + 0.006f) + bh <= 0.97f) by = std::max(selY, bottom + 0.006f);
+            else bx += 0.256f;
+        }
         drawRect(bx, by, bw, bh, kBg);
         drawRect(bx, by, 0.003f, bh, kPink);
         for (size_t i = 0; i < lines.size(); ++i)
@@ -5800,6 +5651,9 @@ void mainFiber() {
             char key[32];
             snprintf(key, sizeof(key), "%s", keyName(g_cfg.menuKey).c_str());
             notifyf("Vice Wars %s: %zu turfs on the map. %s opens the menu.", kVersion, g_turfs.size(), key);
+            if (!g_saveFrom.empty())
+                notifyf("Vice Wars moved to the %ls folder, and your save came along. The old copy stays where it was.",
+                        g_dir.substr(g_dir.find_last_of(L"\\/") + 1).c_str());
             if (g_movedTurfs)
                 notifyf("The new map: %d of your turfs aren't on it any more. The nearest turfs are yours in their place.",
                         g_movedTurfs);
@@ -5850,11 +5704,9 @@ void mainFiber() {
             static uint64_t nextSave = 0;
             static int part = -1;  // all of it once, then each part every 10 s
             if (now() >= nextSave) nextSave = now() + 2500, saveBank(part), part = (part + 1) % kBankParts;
-            survey::tick();
             rob::tick();
             hit::tick();
-            static uint64_t nextSurveySave = 0;
-            if (now() >= nextSurveySave) nextSurveySave = now() + 30000, survey::save();
+            law::tick();
         }
         watchCarShooters();
         watchFighters();
@@ -5915,6 +5767,47 @@ void workerFiber() {
 
 }  // namespace
 
+// aVIary moves Vice Wars from mods\ to VISE's plugins\ (and back) when VISE comes or goes, but only the files it put
+// there itself: the save and TurfWar.ini stay behind. Started where there is no save yet, Vice Wars copies them over
+// once from the other folder (copies: the old ones stay as they are).
+// Copies the files of folder `from` and its subfolders into `to` that aren't there yet; how many it copied.
+int copyMissing(const std::wstring& from, const std::wstring& to) {
+    CreateDirectoryW(to.c_str(), nullptr);
+    int n = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((from + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        const std::wstring name = fd.cFileName;
+        if (name == L"." || name == L"..") continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            n += copyMissing(from + L"\\" + name, to + L"\\" + name);
+        else if (CopyFileW((from + L"\\" + name).c_str(), (to + L"\\" + name).c_str(), TRUE))  // ours (the logo) stays
+            ++n;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return n;
+}
+
+void takeSaveAlong() {
+    if (GetFileAttributesW((g_dataDir + L"\\save.ini").c_str()) != INVALID_FILE_ATTRIBUTES) return;
+    const size_t cut = g_dir.find_last_of(L"\\/");
+    if (cut == std::wstring::npos) return;
+    std::wstring here = g_dir.substr(cut + 1);
+    for (auto& c : here) c = wchar_t(towlower(c));
+    const wchar_t* other = here == L"plugins" ? L"mods" : here == L"mods" ? L"plugins" : nullptr;
+    if (!other) return;
+    const std::wstring from = g_dir.substr(0, cut + 1) + other;
+    if (GetFileAttributesW((from + L"\\TurfWar\\save.ini").c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    const int n = copyMissing(from + L"\\TurfWar", g_dataDir);
+    const std::wstring ini = g_dir + L"\\TurfWar.ini";
+    const bool iniToo = GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES &&
+                        CopyFileW((from + L"\\TurfWar.ini").c_str(), ini.c_str(), TRUE);
+    g_saveFrom = from;
+    logf("save: none here yet; copied %d files of the save%s from %ls", n, iniToo ? " and TurfWar.ini" : "",
+         from.c_str());
+}
+
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(module);
@@ -5926,6 +5819,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         CreateDirectoryW(g_dataDir.c_str(), nullptr);
         g_log = _wfsopen((g_dir + L"\\TurfWar.log").c_str(), L"w", _SH_DENYNO);
         logf("Vice Wars %s loaded from %ls (ViceHook %06X)", kVersion, g_dir.c_str(), getHookVersion());
+        takeSaveAlong();
         selfTest();
         loadConfig();
         loadGangs();

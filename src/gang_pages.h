@@ -336,60 +336,142 @@ std::string span(float minutes) {
 }
 // What stands on a turf, and what that does: from the real places there (turfs.txt).
 std::string starsText(int n) { return n <= 0 ? "" : std::to_string(n) + "/5"; }
-void whatsThere(std::vector<Item>& items, const Turf& t) {
-    if (t.safe) return;
-    items.push_back(header("WHAT'S THERE"));
-    std::string d = kTurfTypes[t.type].text;
-    if (!t.about.empty()) d += " Here: " + t.about + ".";
+// The turf page's card, beside the menu: what the turf is, what it makes, its roots and its district, in sentences. Nothing
+// on it can be chosen: the menu on the left is what you can do, the card is what there is to know. (Rows that only explained
+// looked like menu entries: "Yard", "Fresh paint", "Comes to you", 2026-12-19.)
+struct CardLine {
+    std::string text;
+    uint32_t colour;
+};
+struct CardPart {
+    std::string title, right;  // right: on the title's line, at the right
+    std::vector<CardLine> lines;
+    float bar = -1.f;  // 0..1: a bar under the title (roots), with a mark for each step
+};
+std::vector<CardPart> turfCard(const Turf& t) {
+    const uint32_t plain = 0xF5EFFFE0, good = 0x22E5D4FF, warn = 0xFF8C42FF, gold = 0xFFC94AFF;
+    std::vector<CardPart> parts;
+    auto part = [&parts](const std::string& title, const std::string& right = "") { parts.push_back({title, right, {}, -1.f}); };
+    auto say = [&parts](const std::string& s, uint32_t c) {
+        for (const std::string& l : wrap(s, 46)) parts.back().lines.push_back({l, c});
+    };
+
+    part("WHAT IT IS", t.stars ? std::to_string(t.stars) + " of 5 stars" : "");
+    say(std::string(kTurfTypes[t.type].name) + ": " + lowerFirst(kTurfTypes[t.type].text), plain);
+    if (!t.about.empty()) say("On the street: " + t.about + ".", plain);
+    if (t.stars)
+        say(t.stars == 5   ? "Every gang wants this one, and holds it with more men."
+            : t.stars == 4 ? "Rivals keep an eye on it: worth a lot, so they fight for it."
+                           : "The more stars, the more a turf makes and the harder rivals fight for it.",
+            t.stars >= 4 ? warn : plain);
+    int doors = 0;
+    for (const Spot& sp : t.spots) doors += sp.paying;
+    if (t.shops > 0)
+        say(std::to_string(t.shops) + (t.shops == 1 ? " shop here pays" : " shops here pay") + " you to be left alone: that's its street money." +
+                (doors ? " Near them, they show as small icons on your minimap." : ""),
+            plain);
     if (t.fits) {
         std::string can;
         for (int k = 0; k < racket::Count; ++k)
             if (t.fits >> k & 1u) can += (can.empty() ? "" : ", ") + lowerFirst(kRackets[k].name);
-        d += " Fits: " + can + ".";
+        say("Rackets that fit here: " + can + ".", plain);
     }
-    items.push_back(action(kTurfTypes[t.type].name, d, readOnly, t.stars ? "potential " + starsText(t.stars) : ""));
-    int doors = 0;
-    for (const Spot& s : t.spots) doors += s.paying;
-    if (t.shops > 0)
-        items.push_back(action("Businesses that pay", "The real shops and businesses here that pay whoever holds this turf. On your own turfs their icons show on your map when you're near.",
-                               readOnly, std::to_string(t.shops) + (mine(t) && doors ? ", on your map when you're near" : "")));
-    if (!mine(t) && !t.safe && doors) {  // shopkeep.h
-        const int with = shop::wonAt(t);
-        items.push_back(info("With you", with ? std::to_string(with) + " of them: " + std::to_string(with) + " defender" + (with == 1 ? "" : "s") + " fewer"
-                                              : "none yet: talk to the people at the shops"));
-    }
-    if (mine(t))
-        for (const RacketSlot& r : t.rackets)
-            if (r.kind >= 0 && hasSuitedSpot(t, r.kind)) {
-                const Spot* s = suitedSpot(t, r.kind, coords(me()));
-                items.push_back(info(kRackets[r.kind].name, rightBuilding(t, r.kind) ? std::string("in the right building: 10% more")
-                                                                                    : "move it by the " + std::string(spotWords(suitsAs(*s, r.kind))) + " for 10% more"));
-            }
-    if (t.stars >= 4) items.push_back(info("Wanted", t.stars == 5 ? "every gang wants it: more men hold it" : "rivals keep an eye on it"));
-    if (t.fence) items.push_back(info("A fence does business here", "the rest of your product goes for more"));
-    if (t.op >= 0) items.push_back(info("An old operation", std::string(kRackets[t.op].name) + ": half again as much here"));
-    if (t.hot) items.push_back(info("Police station near", "more heat, fewer attacks"));
-    if (t.type == ttype::Homes) items.push_back(info("Quiet", "rivals come here half as often"));
-    if (const float room = streetRoom(t); room > 0.f) items.push_back(info("Your product sells here", "up to " + perMinute(room)));
-}
-void rootRows(std::vector<Item>& items, const Turf& t) {
-    const int s = rootStep(t);
-    const RootStep& k = kRoots[s];
-    const int own = int((k.own - 1.f) * 100.f + 0.5f), racks = int((k.rackets - 1.f) * 100.f + 0.5f);
-    std::string d = "It grows on you by itself, for as long as it's yours. Twice as fast while you're here, and faster with guards, your tag and three hang-out pieces. ";
-    if (own) d += "Now: " + std::to_string(own) + "% more from the street, " + std::to_string(racks) + "% from its rackets. ";
-    d += "Lose it and half is gone.";
-    items.push_back(header("ROOTS"));
-    items.push_back(action(k.name, d, readOnly, "roots: " + span(t.roots)));
-    if (s + 1 < kRootSteps) {
-        const RootStep& n = kRoots[s + 1];
-        items.push_back(action(std::string("Next: ") + n.name, n.news, readOnly, "in " + span((n.from - t.roots) / rootPace(t, true))));
-    }
+    for (const RacketSlot& r : t.rackets)
+        if (r.kind >= 0 && hasSuitedSpot(t, r.kind)) {
+            if (rightBuilding(t, r.kind)) say(std::string("Your ") + lowerFirst(kRackets[r.kind].name) + " is in the right building: 10% more.", good);
+            else
+                say(std::string("Move your ") + lowerFirst(kRackets[r.kind].name) + " by the " +
+                        spotWords(suitsAs(*suitedSpot(t, r.kind, coords(me())), r.kind)) + " and it makes 10% more.",
+                    gold);
+        }
+    if (t.fence) say("A fence does business here: the product your streets can't sell goes for more.", good);
+    if (t.op >= 0) say(std::string("An old ") + lowerFirst(kRackets[t.op].name) + " operation ran here: that racket makes half as much again.", good);
+    if (t.hot) say("A police station is around the corner: your rackets make more heat, and rivals come less often.", warn);
+    if (t.type == ttype::Homes) say("Quiet streets: rivals come here half as often.", plain);
+    if (const float room = streetRoom(t); room > 0.f) say("Your product sells here, up to " + perMinute(room) + ".", plain);
+
+    part("MONEY", perMinute(turfRate(t)));
+    if (now() < t.robbedUntil)
+        say("Held up: a quarter less for " + std::to_string((t.robbedUntil - now()) / 60000 + 1) + " more minutes.", warn);
     const float cut = carriedCut(t);
-    items.push_back(action("Comes to you by itself", "How much of what this turf makes reaches your cash without a pickup. Not yet: it waits in the turf's stash until you collect it. From the next roots step on, a runner brings it in, minus a cut.",
-                           readOnly, cut < 0.f ? "not yet" : cut > 0.f ? std::to_string(int((1.f - cut) * 100.f + 0.5f)) + "% of it" : "all of it"));
-    items.push_back(action("Brought in so far", "All this turf has made for you since you took it, and how often you held it against an attack.", readOnly,
-                           money(t.earned) + (t.defended ? ", held " + std::to_string(t.defended) + "x" : "")));
+    if (cut < 0.f)
+        say("While you're away its money waits here, up to " + money(stashRoom(t)) + ". Step on the turf and it goes to your cash.", plain);
+    else if (cut > 0.f)
+        say("A runner brings its money to you every 5 minutes and keeps " + std::to_string(int(cut * 100.f + 0.5f)) +
+                "% for it. Or step on the turf and take all of it yourself.",
+            plain);
+    else
+        say("A runner brings all of its money to you every 5 minutes.", good);
+    if (t.earned >= 1.0)
+        say("It has made you " + money(t.earned) + " since you took it" +
+                (t.defended ? ", and you held it " + std::to_string(t.defended) + (t.defended == 1 ? " time" : " times") + " against an attack." : "."),
+            plain);
+
+    const int st = rootStep(t);
+    const RootStep& k = kRoots[st];
+    part("ROOTS", k.name);
+    {
+        const float from = k.from, to = st + 1 < kRootSteps ? kRoots[st + 1].from : from + 1.f;
+        parts.back().bar = (float(st) + std::clamp((t.roots - from) / (to - from), 0.f, 1.f)) / float(kRootSteps - 1);
+        if (st + 1 >= kRootSteps) parts.back().bar = 1.f;
+    }
+    say("The longer a turf is yours, the more it makes and the more it runs itself. Step " + std::to_string(st + 1) + " of " +
+            std::to_string(kRootSteps) + ".",
+        plain);
+    const int own = int((k.own - 1.f) * 100.f + 0.5f), racks = int((k.rackets - 1.f) * 100.f + 0.5f);
+    if (own) say("Now: " + std::to_string(own) + "% more from the street, " + std::to_string(racks) + "% more from its rackets.", good);
+    if (st + 1 < kRootSteps) {
+        const RootStep& n = kRoots[st + 1];
+        say("Next, in " + span((n.from - t.roots) / rootPace(t, true)) + ": " + n.name + ". " + n.news, gold);
+        std::string more;
+        auto add = [&more](const char* w) { more += (more.empty() ? "" : ", ") + std::string(w); };
+        if (guardsPosted(t.name) <= 0) add("guards");
+        if (!t.tagged) add("your tag");
+        if (comfortPieces(t) < 3) add("three hang-out pieces");
+        say(more.empty() ? "Twice as fast while you're here, and its guards, your tag and the hang-out speed it up more."
+                         : "Twice as fast while you're here. Faster still with " + more + ".",
+            plain);
+        say("Lose the turf and half of its roots are gone.", warn);
+    } else {
+        say("As deep as it gets.", good);
+    }
+
+    if (const District* d = districtOf(t)) {
+        part("DISTRICT", d->name);
+        if (d->boss) say("You run it: every turf here is yours.", good);
+        else if (d->need < 3) say("Too small to run.", plain);
+        else
+            say(std::to_string(d->held) + " of its " + std::to_string(d->need) + " turfs are yours. Hold all of them and you run it.", plain);
+        if (const Power p = powerIn(t.district); p.top != kPlayerId || p.tied > 1) say(powerLine(p) + ".", plain);
+        say("Police heat: " + lowerFirst(heatName(d->heat)) + ", " + std::to_string(int(d->heat)) + " of 100.", d->heat >= 60.f ? warn : plain);
+    }
+    return parts;
+}
+// The card, at bx, by; returns where it ends.
+float drawTurfCard(float bx, float by, size_t ti) {
+    const std::vector<CardPart> parts = turfCard(g_turfs[ti]);
+    const float bw = 0.25f, lh = 0.0195f, pad = 0.012f;
+    float bh = 0.010f;
+    for (const CardPart& p : parts) bh += 0.026f + (p.bar >= 0.f ? 0.016f : 0.f) + lh * float(p.lines.size()) + 0.008f;
+    by = std::min(by, std::max(0.02f, 0.97f - bh));
+    drawRect(bx, by, bw, bh, 0x0D0A1AEB);
+    drawRect(bx, by, 0.003f, bh, 0x22E5D4FF);
+    float y = by + 0.010f;
+    for (const CardPart& p : parts) {
+        drawText(p.title.c_str(), bx + pad, y, 0.0135f, 0x9B8DB8FF, 0);
+        if (!p.right.empty()) drawText(p.right.c_str(), bx + bw - pad, y, 0.0145f, 0xF5EFFFFF, 2);
+        y += 0.026f;
+        if (p.bar >= 0.f) {  // the steps, one stretch each: how far along you are
+            drawRect(bx + pad, y, bw - 2.f * pad, 0.008f, 0x2C2650FF);
+            drawRect(bx + pad, y, (bw - 2.f * pad) * p.bar, 0.008f, 0x22E5D4FF);
+            for (int i = 1; i < kRootSteps - 1; ++i)
+                drawRect(bx + pad + (bw - 2.f * pad) * float(i) / float(kRootSteps - 1), y - 0.002f, 0.0012f, 0.012f, 0xF5EFFFB0);
+            y += 0.016f;
+        }
+        for (const CardLine& l : p.lines) drawText(l.text.c_str(), bx + pad, y, 0.0140f, l.colour, 0), y += lh;
+        y += 0.008f;
+    }
+    return by + bh;
 }
 std::string tradeTag() { return g_trade.made > 0.f ? "+" + perMinute(tradeRate()) : "nothing made yet"; }
 int washDistricts() {

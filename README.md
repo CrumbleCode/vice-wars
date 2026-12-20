@@ -88,7 +88,7 @@ Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook) and [VISE](htt
 ## Requirements
 
 - GTA VI 1.0.2.1 on PC, through a runner that loads ViceHook and VISE. Tested on LarpMoreBetter 0.7.0 (hotfix1 and
-  hotfix2), which comes with both.
+  hotfix2), which comes with both, and on LarpCeption v2 with VISE 0.9.1 put in place by aVIary.
 - [ViceHook](https://github.com/0x000NULL/vicehook) **0.14** or newer (tested: 0.14.2 and 0.19.0). Vice Wars goes in its
   `mods` folder and does not ship a `ViceHook.dll`.
 - [VISE](https://github.com/letilav0/VISE) **0.9.0** or newer, turned on. Vice Wars uses it for the gang colours, badges
@@ -98,7 +98,8 @@ Built in C++ on [ViceHook](https://github.com/0x000NULL/vicehook) and [VISE](htt
 ## Install
 
 **With [aVIary](https://aviary.at)**, a mod manager for GTA VI: press the button at the top of this page, or look for Vice Wars in the app.
-It puts ViceHook and VISE in place too when they're missing.
+It puts ViceHook and VISE in place too when they're missing. With VISE, aVIary puts Vice Wars in `bin\plugins` instead
+of `bin\mods`, so look for `TurfWar.log` and `TurfWar.ini` there. A save you already had comes along on the first start.
 
 **By hand:**
 
@@ -158,8 +159,8 @@ Wars says so at the start.
 
 ## Known limits
 
-- Played on GTA VI 1.0.2.1 with LarpMoreBetter 0.7.0 (ViceHook 0.14.2 and 0.19.0, VISE 0.9.0). Other runners may
-  work, but haven't been tried.
+- Played on GTA VI 1.0.2.1 with LarpMoreBetter 0.7.0 (ViceHook 0.14.2 and 0.19.0, VISE 0.9.0) and LarpCeption v2
+  (VISE 0.9.1 from aVIary). Other runners may work, but haven't been tried.
 - Balance can still be rough, and numbers may change.
 - Most turfs outside Key Lento were placed from map data and have not all been visited yet: some may be in an odd spot.
 - Hovering over a turf on the big map shows the game's own word for its circle, not the gang's name.

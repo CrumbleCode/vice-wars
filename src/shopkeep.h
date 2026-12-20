@@ -77,6 +77,7 @@ namespace shop {
 enum Kind { KShop, KFence, KCrew, KGuard, KSentry, KCop, KFavour };
 enum Choice {
     Business, Seen, Who, Protect, Need, Pay, Hire,  // at a business
+    Shake,                                          // a business on a rival's street: the till, or else
     Moving, Quiet,                                  // a fence
     Status, GuardHere, Follow, GoHome, Promote,     // your crew
     Boss, Scram, Take,                              // a rival's people on their street
@@ -110,6 +111,7 @@ std::string wordsFor(Choice c) {
         case Seen: return "Seen anything?";
         case Who: return "Who runs this street?";
         case Protect: return "We'll protect you now";
+        case Shake: return "Empty the till";
         case Need: return "Anything you need?";
         case Pay: {
             const Spot* s = onSpot();
@@ -171,6 +173,7 @@ std::vector<Choice> choicesFor() {
             if (!t || !s) break;
             if (!mine(*t)) {
                 v = {Who, s->won ? Seen : Protect};
+                if (!s->won && now() >= s->shakenUntil) v.push_back(Shake);
                 break;
             }
             v = {Business, Seen};
@@ -334,8 +337,10 @@ bool fillList() {  // the words, lent again now and then; false: they can't be h
 void openList() {
     g_list = List{};
     g_list.rows = choicesFor();  // a list has room for all of it
-    if (g_kind == KShop && onTurf() && !mine(*onTurf()) && onSpot() && !onSpot()->won && g_list.rows.size() == 2)
-        g_list.rows = {Who, Seen, Protect};  // where the prompts only had room for two
+    if (g_kind == KShop && onTurf() && !mine(*onTurf()) && onSpot() && !onSpot()->won) {  // where the prompts had no room for it
+        g_list.rows = {Who, Seen, Protect};
+        if (now() >= onSpot()->shakenUntil) g_list.rows.push_back(Shake);
+    }
     if (g_kind != KFavour) g_list.rows.push_back(Bye);  // a favour has its own no
     if (int(g_list.rows.size()) > labels::kWords) g_list.rows.resize(size_t(labels::kWords));
     for (Choice c : g_list.rows) g_list.words.push_back(wordsFor(c));
@@ -431,6 +436,49 @@ float scramChance(const Turf& t) {
 }
 int copPrice(const District& d) { return std::max(50, palmPrice(d) * 3 / 4 / 10 * 10); }  // in person, a quarter off
 
+// The till of a business on a rival's street: what it holds goes with the street (its stars, what it makes). Nothing to do with
+// the game's own hold-ups (robbery.h): you lean on the person behind the counter. The gang that protects it comes for you:
+// its lookouts, if they're out front, or else a car with its people.
+constexpr uint64_t kShakenFor = 60 * 60000ull;  // a till takes this long to fill again
+int tillHolds(const Turf& t) {
+    const float v = (150.f + 75.f * float(std::clamp(t.stars, 0, 5)) + 20.f * turfRate(t)) * frand(0.85f, 1.15f);
+    return std::max(100, int(v / 10.f) * 10);
+}
+bool backedUp() {  // a gun in your hand, or some of your people at your side
+    const Ped m = me();
+    if (WEAPON::IS_PED_ARMED(m, 7)) return true;
+    for (const CrewMember& c : g_crew)
+        if (!c.deadAt && exists(c.ped) && dist2d(coords(c.ped), coords(m)) < 15.f) return true;
+    return false;
+}
+void shakeDown(Turf& t, Spot& s, const Gang* g) {
+    if (!backedUp()) {
+        s.refusedUntil = now() + 2 * 60000;
+        return reply("You? Alone, with empty hands? Get out of my shop.", 5000);
+    }
+    const int took = tillHolds(t);
+    s.shakenUntil = now() + kShakenFor;
+    addCash(took, "emptied a till");
+    if (t.district >= 0) addHeat(t.district, 8.f);
+    static const char* const kLines[] = {"Okay, okay! Take it. Just take it.", "Here, all of it. They'll hear about this, you know.",
+                                         "Fine! But you're a dead man walking.", "Take it and go. Please."};
+    reply(kLines[irand(4)], 5500);
+    if (!g) return (void)notifyf("+%s from the till on %s.", money(took).c_str(), t.name.c_str());
+    changeStanding(g->id, -8, "emptied one of their tills");
+    const int ti = int(&t - g_turfs.data());
+    const bool lookouts = g_sentryTurf == ti && std::any_of(g_sentries.begin(), g_sentries.end(), [](const Ped& p) {
+        return exists(p) && !isKilled(p) && dist2d(coords(p), coords(me())) < 80.f;
+    });
+    logf("shakedown: %s on %s, $%d; %s", shopName(s, true).c_str(), t.name.c_str(), took,
+         lookouts ? "their lookouts saw it" : hit::going() || g_war.on ? "they'll get you later" : "they send a car");
+    if (lookouts) {
+        g_sentryAlarm = true;  // turfwar.cpp, sentries: they open fire, and it's the war for this street
+        return (void)notifyf("+%s from the till. %s's lookouts saw it!", money(took).c_str(), g->name.c_str());
+    }
+    if (!hit::going() && !g_war.on && g_attack.phase == Attack::None) hit::start(*g, false);
+    notifyf("+%s from the till on %s. %s won't let that go: watch your back.", money(took).c_str(), t.name.c_str(), g->name.c_str());
+}
+
 void answerShop(Choice c) {
     Turf& t = g_turfs[size_t(g_onTurf)];
     Spot& s = t.spots[size_t(g_onSpot)];
@@ -471,6 +519,7 @@ void answerShop(Choice c) {
                 reply(g ? "Not a chance. " + g->name + " would burn us out." : std::string("Not a chance."), 6000);
             }
             break;
+        case Shake: shakeDown(t, s, g); break;
         case Need:
             s.askFor = needPrice(t), s.askUntil = now() + 5 * 60000;
             reply(std::string(kNeeds[irand(int(sizeof(kNeeds) / sizeof(kNeeds[0])))]) + " " + money(s.askFor) + " and it's fixed.", 6500);

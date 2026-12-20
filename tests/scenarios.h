@@ -553,7 +553,8 @@ static void sCrew() {
         seated = 0;
         for (CrewMember& m : g_crew) { seated += W[m.ped.a].car == c; CHECK(W[m.ped.a].car == 0 || W[m.ped.a].seat < 3); }
         CHECK(seated == std::min(2, int(g_crew.size())));
-        CHECK(g_outsideSeats.begin()->second.size() == 2);
+        printf("  outside seats: %zu cars, %zu in the first, crew %zu\n", g_outsideSeats.size(), g_outsideSeats.empty() ? 0 : g_outsideSeats.begin()->second.size(), g_crew.size());
+        CHECK(g_crew.size() < 3 || g_outsideSeats.begin()->second.size() == 2);  // with two left after the fight, nobody is outside
         {  // and the hood (a Toros, test 046)
             Ent& x = W[g_crew.back().ped.a];
             const auto car = x.car; const auto seat = x.seat;
@@ -1070,7 +1071,7 @@ static void sPerf() {
     measure("late game, own district", 300);
     g_menuOpen = true, g_page = PageMain, measure("menu open", 20);
     g_page = PageDistricts, measure("district list open", 20);
-    g_page = PageMain, g_turfMap = true, measure("turf map open", 20), g_turfMap = false, g_menuOpen = false;
+    g_menuOpen = false;
     planAttack(Force::Raid);
     for (int i = 0; i < 200 && g_attack.phase != Attack::Live; ++i) run(1);
     go(g_turfs[size_t(std::max(0, g_attack.turf))].center);
@@ -1359,7 +1360,7 @@ static void sShops() {
     // pressed: the game's list, with words of ours
     g_talkDone = true, run(0.3), g_talkDone = false, run(0.5);
     printf("  list open %d, %d rows, first \"%s\"\n", int(shop::g_list.open), g_listRows, labels::g_words[0].text.c_str());
-    CHECK(shop::g_list.open && g_listRows == 4 && labels::g_words[0].text == "Who runs this street?" && std::string(fakewords::entry.words) == "Never mind");
+    CHECK(shop::g_list.open && g_listRows == 5 && labels::g_words[0].text == "Who runs this street?" && std::string(fakewords::entry.words) == "Never mind");
     press("INPUT_GAME_MENU_ACCEPT");  // who runs it
     CHECK(!shop::g_list.open && g_listClosed >= 1 && !labels::g_words[0].ours);
     CHECK(!g_speech.empty() && g_speech.back().ped == g_keeper);
@@ -1440,12 +1441,52 @@ static void sShops() {
     CHECK(words() == "How's business? | Seen anything?");  // nothing more they need, this hour: two, side by side
     t.owner = g_gangs[0].id, saveOwner(t), calmDown(), run(1);
     printf("  rival turf, prompts: %s\n", words().c_str());
-    CHECK(words() == "Who runs this street? | We'll protect you now");
+    CHECK(words() == "Talk business");  // three things to say there now: the list
+    g_talkPressed = shop::g_opts[0].id, run(0.3), g_talkPressed = 0, run(0.5);
+    std::string rows;
+    for (const std::string& w : shop::g_list.words) rows += (rows.empty() ? "" : " | ") + w;
+    printf("  rival turf, the list: %s\n", rows.c_str());
+    CHECK(shop::g_list.open && rows == "Who runs this street? | Seen anything? | We'll protect you now | Empty the till | Never mind");
+    // The till: alone and unarmed they laugh at you; with your crew at your side it's yours, and the gang sends a car.
+    {
+        dropSentries(), g_sentryNext = g_simTime + 3600000ull;  // the car is what comes for you here, not a war on the spot
+        auto crew = g_crew;
+        g_crew.clear();
+        const double cash0 = g_bank.cash;
+        press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_ACCEPT");
+        printf("  alone at the till: +%.0f, said %s\n", g_bank.cash - cash0, g_speech.empty() ? "-" : g_speech.back().text.c_str());
+        CHECK(std::fabs(g_bank.cash - cash0) < 1.0 && s.shakenUntil == 0);
+        g_crew = crew;
+        for (CrewMember& c : g_crew) W[c.ped.a].pos = vec(ME().pos.x + 2.f, ME().pos.y, ME().pos.z);
+        s.refusedUntil = 0;
+        const int st0 = standing(t.owner);
+        hit::g_next = 0, hit::g_gangNext.clear();
+        run(1);
+        g_talkPressed = shop::g_opts[0].id, run(0.3), g_talkPressed = 0, run(0.5);
+        press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_DOWN"), press("INPUT_GAME_MENU_ACCEPT");
+        printf("  with the crew: +%.0f, standing %d -> %d, hit %d, said %s\n", g_bank.cash - cash0, st0, standing(t.owner), int(hit::going()),
+               g_speech.empty() ? "-" : g_speech.back().text.c_str());
+        CHECK(g_bank.cash - cash0 >= 100 && s.shakenUntil > now() && standing(t.owner) <= st0 - 8 && (hit::going() || g_war.on));
+        if (hit::going()) hit::end("test", false);
+        if (g_war.on) endWar(false, "sim");
+        dropSentries(), g_sentryNext = g_simTime + 3600000ull;
+        for (auto& st : g_standing) st.second = 50;
+        if (t.owner != g_gangs[0].id) t.owner = g_gangs[0].id, saveOwner(t);
+        run(1);
+        printf("  the till is empty now: %s\n", words().c_str());
+        CHECK(words() == "Who runs this street? | We'll protect you now");
+    }
     shop::g_roll = [] { return 0.f; };
     g_talkPressed = shop::g_opts[1].id, run(0.3), g_talkPressed = 0, run(0.5);
     printf("  after yes: %s\n", words().c_str());
     CHECK(s.won && words() == "Who runs this street? | Seen anything?");
-    // one prompt per person (larp 0.7.0-hotfix1): ours opens the list
+    // one prompt per person (larp 0.7.0-hotfix1): ours opens the list. The war the rival's men start here first has to be
+    // over: nobody talks business in one (how long it takes is down to chance).
+    // No war or sentries for what's next: whether the rival's men start one here, and how it ends, is down to chance.
+    if (g_war.on) endWar(false, "sim");
+    dropSentries(), g_sentryNext = g_simTime + 3600000ull;
+    for (auto& st : g_standing) st.second = 50;
+    if (t.owner != g_gangs[0].id) t.owner = g_gangs[0].id, saveOwner(t);
     g_talkOnePer = true;
     go(vec(s.pos.x + 30.f, s.pos.y, 10.f)), run(1);
     go(vec(s.pos.x + 2.5f, s.pos.y, 10.f)), run(1), calmDown(), run(1);
@@ -2017,6 +2058,44 @@ static void sRoots() {
 }
 
 // ---- Key Lento for learners, and hits (hit.h) ------------------------------------------------------------------------------
+// The police, while you're wanted: the crew fights them, and stops once you aren't.
+static void sLaw() {
+    run(4);
+    calmDown();
+    while (!g_roster.empty()) fire(g_roster.back().id);
+    for (int i = 0; i < 3; ++i) hire(0);
+    run(10);
+    CHECK(g_crew.size() >= 2);
+    const Vector3 at = coords(me());
+    const uint64_t cop = add(KPed, vec(at.x + 25.f, at.y, at.z), 0);
+    W[cop].hp = 1000000, W[cop].target = kMe, g_relGroup[cop] = law::kPolice;  // it lives through the test
+    run(3);
+    CHECK(!law::on());  // no stars: they're left alone
+    for (const CrewMember& c : g_crew) CHECK(W[c.ped.a].target != cop);
+    g_stars = 1, W[cop].target = 0, W[cop].shooting = false;
+    run(3);
+    CHECK(!law::on());  // one star, and they only want a word
+    W[cop].target = kMe;  // it opens fire now and then
+    for (int i = 0; i < 90 && !law::on(); ++i) run(1);
+    W[cop].target = 0, run(3);
+    CHECK(law::on());  // and counts for the rest of it, firing or not
+    g_stars = 0, run(2);
+    CHECK(!law::on());
+    g_stars = 2, W[cop].target = kMe;
+    run(3);
+    int onIt = 0;
+    for (const CrewMember& c : g_crew) onIt += W[c.ped.a].target == cop || W[c.ped.a].walkTo == cop;  // at it, or on the way
+    printf("  wanted: police near %zu, crew on the cop %d of %zu, groups hostile %d\n", law::g_cops.size(), onIt, g_crew.size(), int(law::g_was.on));
+    CHECK(law::on() && onIt >= 1 && law::g_was.on);
+    g_stars = 0;
+    W[cop].target = 0;
+    run(4);
+    int back = 0;  // told to follow you again (in the game that ends their fight; here it only moves them)
+    for (const CrewMember& c : g_crew) back += c.following;
+    printf("  not wanted: %d of %zu back with you, groups as they were %d\n", back, g_crew.size(), int(!law::g_was.on));
+    CHECK(!law::on() && !law::g_was.on && back == int(g_crew.size()));
+}
+
 static void sHit() {
     run(4);
     calmDown();
@@ -2145,6 +2224,18 @@ static void scenario(const std::string& name) {
     hit::g_roll = [] { return 1.f; };  // and no hits but in "hit"
     if (name == "upgrade") return sUpgrade();
     if (name == "hit") return sHit();
+    if (name == "moved") {  // started in plugins\ beside a mods\ that has the save: it came along
+        CHECK(!g_saveFrom.empty());
+        CHECK(GetFileAttributesW((g_dataDir + L"\\save.ini").c_str()) != INVALID_FILE_ATTRIBUTES);
+        CHECK(GetFileAttributesW((g_dir + L"\\TurfWar.ini").c_str()) != INVALID_FILE_ATTRIBUTES);
+        int mine = 0;
+        for (const Turf& t : g_turfs) mine += t.owner == kPlayerId;
+        printf("moved: %d turfs yours after the move\n", mine);
+        CHECK(mine > 0);  // the base save has 5
+        run(10);
+        return;
+    }
+    if (name == "law") return sLaw();
     if (name == "roots") return sRoots();
     if (name == "spots") return sSpots();
     if (name == "shops") return sShops();

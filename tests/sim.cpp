@@ -412,6 +412,7 @@ int main(int argc, char** argv) {
     ME().pos = vec(-2320.f, -5520.f, 10.f), ME().kind = KPed;
     g_dir = widen(argv[1]), g_dataDir = g_dir + L"\\TurfWar";
     g_log = _wfopen((g_dir + L"\\TurfWar.log").c_str(), L"w");
+    takeSaveAlong();
     selfTest(), loadConfig(), loadGangs(), loadTurfs(), loadEconomy(), loadBank(), loadBuilds(), loadRoots(), updateDistricts(false);
     g_sched = ConvertThreadToFiber(nullptr);
     g_fib[0] = CreateFiberEx(1 << 20, 4 << 20, FIBER_FLAG_FLOAT_SWITCH, fib, reinterpret_cast<LPVOID>(&mainFiber));

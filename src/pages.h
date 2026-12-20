@@ -59,27 +59,15 @@ Item powerRow(int district) {  // who is in charge, in that gang's colour
 
 void bayRows(std::vector<Item>& items, size_t ti);  // gang_pages.h
 void tagRow(std::vector<Item>& items, int here);
-void rootRows(std::vector<Item>& items, const Turf& t);
 std::vector<Item> tradePage();
-void whatsThere(std::vector<Item>& items, const Turf& t);
 std::vector<Item> turfPageItems(size_t ti) {
     std::vector<Item> items;
     const Turf& t = g_turfs[ti];
     const District* d = districtOf(t);
+    // What you can do here; what there is to know about it is on the card beside the menu (drawTurfCard).
     items.push_back(header(t.name + (d ? "  -  " + d->name : "")));
-    items.push_back(info("Brings in", perMinute(turfRate(t))));
-    if (now() < t.robbedUntil)
-        items.push_back(info("Held up", "a quarter less for " + std::to_string((t.robbedUntil - now()) / 60000 + 1) + " more min"));
-    items.push_back(info("Room in the stash", money(stashRoom(t))));
-    if (d) {
-        items.push_back(info("District", districtLine(*d)));
-        const Power p = powerIn(t.district);
-        if (p.top != kPlayerId || p.tied > 1) items.push_back(powerRow(t.district));  // you: the row above says it
-        items.push_back(info("Heat", std::string(heatName(d->heat)) + "  " + std::to_string(int(d->heat)) + "/100"));
-    }
-    whatsThere(items, t);
-
-    rootRows(items, t);
+    items.push_back(info("Earns", perMinute(turfRate(t))));
+    if (now() < t.robbedUntil) items.push_back(info("Held up", "a quarter less, " + std::to_string((t.robbedUntil - now()) / 60000 + 1) + " min"));
     const int sort = turfSort(t);
     items.push_back(header((sort == 1 ? "MONEY RACKETS  " : sort == 2 ? "SERVICES  " : "RACKETS  ") + std::to_string(racketCount(t)) + "/" + std::to_string(racketSlots())));
     for (int i = 0; i < 2; ++i) {

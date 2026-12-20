@@ -103,7 +103,7 @@ bool readable(uint64_t p, size_t n) {
             return false;
     return true;
 }
-std::vector<Ped> passersBy(float radius, bool all) {
+std::vector<Ped> passersBy(float radius, bool all, bool cars = false) {  // all: mission people too; cars: those in a car too
     std::vector<Ped> out;
     const Ped m = me();
     alignas(16) uint64_t buf[8] = {};
@@ -119,7 +119,7 @@ std::vector<Ped> passersBy(float radius, bool all) {
         p.a = q[5 + i * 2], p.b = q[6 + i * 2];
         if (!exists(p) || p == m || !vh::invoke<bool>(id::IS_ENTITY_A_PED, p) || isKilled(p)) continue;
         if ((!all && ENTITY::IS_ENTITY_A_MISSION_ENTITY(p)) || !PED::IS_PED_HUMAN(p)) continue;  // ours, the gangs', or somebody the story needs
-        if (PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) || dist2d(coords(p), at) > radius) continue;
+        if ((!cars && PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE)) || dist2d(coords(p), at) > radius) continue;
         out.push_back(p);
     }
     return out;

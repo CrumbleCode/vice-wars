@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.2 (2026-12-20)
+
+- aVIary now installs VISE with Vice Wars where it's missing (it only put ViceHook in place before). With VISE on, aVIary
+  moves Vice Wars from `mods` to VISE's `plugins` folder, but not its save: Vice Wars, started in a folder without a save,
+  now copies the save and `TurfWar.ini` over from the other folder once (the old copy stays), and tells you so.
+- Your crew fights the police with you. From two stars on they take on the officers near you, and at one star only those
+  who open fire; once you're not wanted any more they're back at your side.
+- Empty the till: on a rival's street, the person behind the counter hands over what's in it, more on a street with more
+  stars. You need a gun in your hand or your crew with you, and a till takes an hour to fill again. It has nothing to do
+  with the game's own hold-ups. The gang that protects the shop comes for you: its lookouts, if they're out front, or else
+  a car with its people.
+- A turf's page tells you what there is to know on a card beside the menu, in sentences: what the street is, what it makes
+  and where its money goes, its roots with a bar for the steps, and its district. The menu itself only has what you can do.
+- The main menu: your crew comes before the gang, with your gang's car on top ("Call a car" when you have none). Under the
+  gang: another car, then how it's doing, then what you set for it.
+- The menu's turf map is gone (the game's map has the turfs now), and with it the ground it surveyed as you played.
+- Test buttons only with `[debug]` settings in `TurfWar.ini`, under their own heading: `test_attacks=1` (a raid, a drive-by,
+  a hit), `car_show=1` (the showroom) and the new `turf_tools=1` (add a turf where you stand, give every turf back).
+
 ## 1.0.1 (2026-12-19)
 
 A fix for saves from 0.7 and before.
